@@ -7,10 +7,30 @@
     <link>https://rallynews.com</link>
     <description>The most uplifting and viral positive news stories, curated daily by Rally News.</description>
     <language>en-us</language>
-    <lastBuildDate>Sun, 06 Dec 2026 12:23:36 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 14 Dec 2026 11:04:40 GMT</lastBuildDate>
     <atom:link href="https://raw.githubusercontent.com/rallynews/rally-video-pipeline/main/feed.rss" rel="self" type="application/rss+xml"/>
 
     <item>
+      <title>We may have spotted the first exomoons</title>
+      <link>https://rally.news/categories/ai/?article=We%2Bmay%2Bhave%2Bspotted%2Bthe%2Bfirst%2Bexomoons&amp;id=15352&amp;utm_source=instagram&amp;utm_medium=link_in_bio&amp;utm_campaign=carousel&amp;utm_content=b9-v2</link>
+      <description>Researchers have found potential evidence of large exomoons orbiting a planet in the Orion Nebula, a discovery that could confirm their existence for the first time. If confirmed, this would help scientists better understand planet formation and the prevalence of moons beyond our Solar System. The finding is a step forward in the search for celestial bodies beyond our own neighborhood.</description>
+      <pubDate>Mon, 14 Dec 2026 11:04:40 GMT</pubDate>
+      <guid isPermaLink="true">https://rally.news/categories/ai/?article=We%2Bmay%2Bhave%2Bspotted%2Bthe%2Bfirst%2Bexomoons&amp;id=15352</guid>
+      <enclosure url="https://cdn.arstechnica.net/wp-content/uploads/2026/12/image-1000x648.jpeg" type="image/jpeg" length="0"/>
+      <media:content url="https://cdn.arstechnica.net/wp-content/uploads/2026/12/image-1000x648.jpeg" medium="image"/>
+    </item>
+
+<item>
+      <title>Hungary: Half-naked Santas brave the cold for charity in Budapest</title>
+      <link>https://rally.news/categories/entertainment/?article=Hungary%3A%2BHalf-naked%2BSantas%2Bbrave%2Bthe%2Bcold%2Bfor%2Bcharity%2Bin%2BBudapest&amp;id=15473&amp;utm_source=instagram&amp;utm_medium=link_in_bio&amp;utm_campaign=carousel&amp;utm_content=b9-v1</link>
+      <description>Around 100 runners in swimwear and Santa hats braved chilly temperatures for a charity jog through Budapest, entertaining onlookers with festive antics. The 23rd Santa Speedo Run brought cheer to the city while raising funds for a good cause. Their playful spirit turned a winter run into a heartwarming holiday tradition.</description>
+      <pubDate>Mon, 14 Dec 2026 11:04:40 GMT</pubDate>
+      <guid isPermaLink="true">https://rally.news/categories/entertainment/?article=Hungary%3A%2BHalf-naked%2BSantas%2Bbrave%2Bthe%2Bcold%2Bfor%2Bcharity%2Bin%2BBudapest&amp;id=15473</guid>
+      <enclosure url="https://images.euronews.com/articles/stories/10/03/27/47/1200x675_cmsv2_460d412d-4416-51d6-8191-ead5540dae4f-10032747.jpg" type="image/jpeg" length="0"/>
+      <media:content url="https://images.euronews.com/articles/stories/10/03/27/47/1200x675_cmsv2_460d412d-4416-51d6-8191-ead5540dae4f-10032747.jpg" medium="image"/>
+    </item>
+
+<item>
       <title>Endangered African penguin parade enchants onlookers at Taipei Zoo</title>
       <link>https://rally.news/categories/entertainment/?article=Endangered%2BAfrican%2Bpenguin%2Bparade%2Benchants%2Bonlookers%2Bat%2BTaipei%2BZoo&amp;id=14846&amp;utm_source=instagram&amp;utm_medium=link_in_bio&amp;utm_campaign=carousel&amp;utm_content=b8-v2</link>
       <description>African penguins at Taipei Zoo took a parade outside their enclosure, giving them exercise and raising awareness about the endangered species. The event delighted visitors while supporting the birds&apos; well-being. It’s a small but heartwarming step for conservation.</description>
@@ -410,22 +430,6 @@
       <description>The two-seater ambulance can reach a top speed of 120 kilometres per hour and is designed for inaccessible off-road terrain.</description>
       <pubDate>Fri, 24 Jul 2026 21:04:04 GMT</pubDate>
       <guid isPermaLink="true">https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</guid>
-    </item>
-
-<item>
-      <title>Health: Solar-powered ambulances soon heading to Kenya</title>
-      <link>https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</link>
-      <description>The two-seater ambulance can reach a top speed of 120 kilometres per hour and is designed for inaccessible off-road terrain.</description>
-      <pubDate>Fri, 24 Jul 2026 20:56:27 GMT</pubDate>
-      <guid isPermaLink="true">https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</guid>
-    </item>
-
-<item>
-      <title>On the trail of a new dinosaur species in Spain’s premier wine region</title>
-      <link>https://rally.news/categories/ai/?article=On%2Bthe%2Btrail%2Bof%2Ba%2Bnew%2Bdinosaur%2Bspecies%2Bin%2BSpain%E2%80%99s%2Bpremier%2Bwine%2Bregion</link>
-      <description>The remains found in the village of Igea, in La Rioja, support the hypothesis that a large herbivorous specimen lived there 120 million years ago</description>
-      <pubDate>Fri, 24 Jul 2026 05:02:20 GMT</pubDate>
-      <guid isPermaLink="true">https://rally.news/categories/ai/?article=On%2Bthe%2Btrail%2Bof%2Ba%2Bnew%2Bdinosaur%2Bspecies%2Bin%2BSpain%E2%80%99s%2Bpremier%2Bwine%2Bregion</guid>
     </item>
   </channel>
 </rss>
