@@ -178,6 +178,44 @@ check('a keyword-only shot still gets the photo it asked for', () => {
   assert.strictEqual(shots[2].key, 'images/solar.jpg', 'the second ask for solar was substituted away');
 });
 
+console.log('\nThe article photo can be reused on any shot\n');
+
+const COVER = catalogue.COVER_KEY;
+// What Studio commits when the editor picks "Article photo" for later shots:
+// the key, plus the label and keywords of the picker entry.
+const coverShots = [
+  { line: 0, key: 'images/forest.jpg', image: 'forest', keywords: ['forest'], motion: 'push-in', transition: 'cut' },
+  { line: 1, key: COVER, image: 'Article photo', keywords: ['article', 'cover', 'photo'], motion: 'pan-left', transition: 'dissolve' },
+  { line: 2, key: COVER, image: 'Article photo', keywords: ['article', 'cover', 'photo'], motion: 'pull-out', transition: 'flash' },
+];
+
+check('a shot the editor put the article photo on keeps it, as often as chosen', () => {
+  const shots = resolveDraftShots(coverShots, LINES.length, LIB, STORY_KEYWORDS, { cover: true });
+  assert.deepStrictEqual(shots.map(s => s.key), ['images/forest.jpg', COVER, COVER]);
+  assert.deepStrictEqual(shots.map(s => s.motion), ['push-in', 'pan-left', 'pull-out']);
+  assert.deepStrictEqual(shots.map(s => s.transition), ['cut', 'dissolve', 'flash']);
+});
+
+check('with no usable article photo, those shots fall back to real library images', () => {
+  const shots = resolveDraftShots(coverShots, LINES.length, LIB, STORY_KEYWORDS);
+  assert.ok(shots.every(s => s.key !== COVER), 'the sentinel reached the encoder with no photo behind it');
+  assert.ok(shots.every(s => catalogue.hasKey(LIB, s.key)));
+});
+
+check('the article photo spends no library image', () => {
+  const shots = resolveDraftShots(
+    [{ ...coverShots[1], line: 0 }, { line: 1, key: '', keywords: ['solar'] }, { line: 2, key: '', keywords: ['solar'] }],
+    LINES.length, LIB, STORY_KEYWORDS, { cover: true });
+  assert.deepStrictEqual(shots.map(s => s.key).slice(0, 2), [COVER, 'images/solar.jpg']);
+});
+
+check('the picker entry is labelled and searchable', () => {
+  const e = catalogue.coverEntry('https://videos.example/cover.jpg');
+  assert.strictEqual(e.key, COVER);
+  assert.strictEqual(e.label, 'Article photo');
+  assert.strictEqual(catalogue.coverEntry(null), null);
+});
+
 console.log('\nThe build adds no image the editor did not see\n');
 
 // Long lines and few shots: exactly the shape that makes densify reach for

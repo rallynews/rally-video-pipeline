@@ -38,9 +38,12 @@ function buildDraft({ story, raw, pillar, sources, verification, captions, reelP
   // the builder will honour and a thumbnail to show it by. Entries with no
   // public URL are dropped, since the picker must never offer an image it can't
   // display. Everything that can reach the reel is in here; nothing else can.
+  // The article photo leads the list, so it can be reused on any later shot.
   const library = (reelPlan.library || [])
     .map(entry => ({ ...entry, url: publicUrl(entry.key) }))
     .filter(entry => entry.url);
+  const cover = catalogue.coverEntry(coverUrl);
+  if (cover) library.unshift(cover);
 
   return {
     version: 2,
