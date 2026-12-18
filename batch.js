@@ -10,6 +10,8 @@
 //   node batch.js script <item>
 //       story → research → copy → fact-check → captions → cover photo →
 //       reel script + shot plan, posted to Studio as the slot's draft
+//       (a Good News Roundup slot: every story researched and checked, then
+//       one script telling them all)
 //   node batch.js produce <item>
 //       the confirmed draft → proofread (if edited) → voice, cut, music →
 //       MP4 + poster to R2, posted to Studio as the finished video
@@ -27,7 +29,7 @@
 const fs = require('fs');
 const studio = require('./src/studio');
 const notify = require('./src/batch/notify');
-const { captionLinks } = require('./src/tracking');
+const { captionLinks, reelContent } = require('./src/tracking');
 
 function slugify(text) {
   return String(text || 'story')
@@ -64,6 +66,7 @@ async function runScript(id) {
 
   const work = await studio.work(id, 'script');
   const story = work.story;
+  if (story && story.kind === 'roundup') return runScriptRoundup(id, work);
   if (!story || !story.headline) throw new Error('Studio sent no story for this slot');
   console.log(`📰 Video ${work.slot} of batch ${work.batch_id}: "${story.headline}"`);
 
@@ -103,6 +106,70 @@ async function runScript(id) {
   console.log('\n✅ Script sent to Studio.');
 }
 
+// ── script, roundup: every story researched and checked, then one script ───
+// Each story goes through exactly what a single reel's story does (research,
+// outline, fact-check, photo), two at a time, before one script tells them all.
+async function runScriptRoundup(id, work) {
+  const { generateCarouselCopy, buildFromRaw } = require('./src/story/copy-generator');
+  const { verifyCarouselCopy } = require('./src/story/fact-checker');
+  const { getCoverImage } = require('./src/story/cover-image');
+  const reels = require('./src/reels');
+  const { MIN_STORIES, MAX_STORIES } = require('./src/reels/roundup-writer');
+  const { stageCover, buildRoundupDraft } = require('./src/batch/draft');
+
+  const stories = Array.isArray(work.story.stories) ? work.story.stories : [];
+  if (stories.length < MIN_STORIES || stories.length > MAX_STORIES || stories.some(s => !s || !s.headline)) {
+    throw new Error(`Studio sent ${stories.length} stories — a roundup needs ${MIN_STORIES}–${MAX_STORIES}`);
+  }
+  console.log(`📰 Video ${work.slot} of batch ${work.batch_id}: a roundup of ${stories.length} stories`);
+  if (!reels.isConfigured()) throw new Error(`The reel can't be planned — ${reels.missingPrerequisite()}`);
+
+  async function prepare(story, n) {
+    const tag = `[story ${n}/${stories.length}]`;
+    console.log(`\n${tag} "${story.headline}" — researching and writing its outline...`);
+    const round1 = await generateCarouselCopy(story);
+    console.log(`${tag} fact-checking the outline...`);
+    const verified = await verifyCarouselCopy(story, round1.raw);
+    if (verified.ran) {
+      const corrected = verified.report.filter(r => r.verdict === 'corrected');
+      console.log(`${tag} checked ${verified.report.length} field(s); ${corrected.length} rewritten.`);
+    }
+    const { pillar, slideCopy, captions } = buildFromRaw(verified.raw, story);
+    console.log(`${tag} fetching the article photo...`);
+    let coverUrl = null;
+    try {
+      const coverUri = await getCoverImage(story);
+      coverUrl = await stageCover(coverUri, `drafts/batch-${work.batch_id}/item-${id}/story-${n}`);
+    } catch (e) {
+      console.warn(`${tag} photo staging failed (${e.message}) — this story opens on library footage`);
+    }
+    return {
+      story, slideCopy, raw: verified.raw, captions, pillar, coverUrl,
+      sources: verified.sources || [],
+      verification: { ran: verified.ran, report: verified.report },
+    };
+  }
+
+  const entries = new Array(stories.length);
+  let next = 0;
+  async function worker() {
+    while (next < stories.length) {
+      const i = next++;
+      entries[i] = await prepare(stories[i], i + 1);
+    }
+  }
+  await Promise.all([worker(), worker()]);
+
+  console.log('\n🎬 Writing the roundup script and planning the cuts...');
+  const reelPlan = await reels.planRoundup(entries);
+  console.log(`   ${reelPlan.wordCount} words, ${reelPlan.lines.length} lines, ${reelPlan.shots.length} shots`);
+
+  const links = entries.map((e, i) => captionLinks(e.story.url, work.batch_id, work.slot, i + 1));
+  const draft = buildRoundupDraft({ entries, reelPlan, links });
+  await studio.scriptDone(id, draft);
+  console.log('\n✅ Roundup script sent to Studio.');
+}
+
 // ── produce: one slot, confirmed draft to MP4 ──────────────────────────────
 async function runProduce(id) {
   const { buildFromRaw } = require('./src/story/copy-generator');
@@ -115,6 +182,7 @@ async function runProduce(id) {
   const work = await studio.work(id, 'produce');
   const draft = work.draft;
   if (draft && draft.kind === 'game') return runProduceGame(id, work);
+  if (draft && draft.kind === 'roundup') return runProduceRoundup(id, work);
   const story = work.story || (draft && draft.story);
   if (!draft || !draft.reel || !draft.raw) throw new Error('Studio sent no confirmed draft for this slot');
   console.log(`🎬 Video ${work.slot} of batch ${work.batch_id}: "${story.headline}"`);
@@ -166,6 +234,77 @@ async function runProduce(id) {
   console.log(`\n✅ ${videoUrl} sent to Studio.`);
 }
 
+// ── produce, roundup: the confirmed script to one MP4 of every story ───────
+async function runProduceRoundup(id, work) {
+  const { proofread } = require('./src/batch/proofreader');
+  const reels = require('./src/reels');
+  const { roundupCoverKey } = require('./src/reels/r2-catalogue');
+  const { fetchCover, roundupCaptions } = require('./src/batch/draft');
+  const { uploadObject, posterFrame } = require('./src/batch/upload');
+
+  const draft = work.draft;
+  const stories = Array.isArray(draft.stories) ? draft.stories : [];
+  if (!draft.reel || !stories.length) throw new Error('Studio sent no confirmed roundup script for this slot');
+  console.log(`🎬 Video ${work.slot} of batch ${work.batch_id}: a roundup of ${stories.length} stories`);
+
+  let proofreading = { ran: false, changes: [], rejected: [] };
+  if (work.edited) {
+    console.log('\n📝 Proofreading the edited script and captions (spelling and grammar only)...');
+    proofreading = await proofread(draft);
+  }
+
+  console.log('\n🖼️  Fetching the staged story photos...');
+  const covers = {};
+  for (const st of stories) {
+    const uri = await fetchCover({ cover: st.cover });
+    if (uri) covers[roundupCoverKey(st.n)] = uri;
+    else console.warn(`   Story ${st.n}: no photo — it opens on library footage`);
+  }
+
+  const reel = await reels.generateReel(draft.story, {}, null, null, draft.reel, {
+    roundup: {
+      covers,
+      stories: stories.map(st => ({ n: st.n, coverKey: roundupCoverKey(st.n), credit: st.credit || '' })),
+    },
+  });
+
+  const base = `reels/${today()}/roundup-${stories.length}-stories-b${work.batch_id}-${work.slot}`;
+  const videoUrl = await uploadObject(reel.buffer, `${base}.mp4`, 'video/mp4');
+  if (!videoUrl) throw new Error('The reel was built but R2_VIDEO_PUBLIC_URL / R2_PUBLIC_URL is not set, so it has no address');
+  let posterUrl = null;
+  try {
+    const poster = await posterFrame(reel.buffer);
+    if (poster) posterUrl = await uploadObject(poster, `${base}.jpg`, 'image/jpeg');
+  } catch (e) {
+    console.warn(`   Poster frame failed (${e.message}) — the video still plays`);
+  }
+
+  // The editor's captions, with the links re-tagged for this batch and slot.
+  const captions = draft.captions || {};
+  const links = stories.map(st => captionLinks(st.url, work.batch_id, work.slot, st.n));
+  const tagged = roundupCaptions(
+    stories.map(st => ({ story: { headline: st.headline } })),
+    '', links
+  );
+  await studio.produceDone(id, {
+    video_url: videoUrl,
+    video_key: `${base}.mp4`,
+    poster_url: posterUrl,
+    duration_s: reel.duration,
+    captions: {
+      facebook: captions.facebook || '',
+      instagram: captions.instagram || '',
+      link: tagged.link,
+      links: tagged.links,
+      comment: tagged.comment,
+    },
+    proofreading,
+    voice: reel.voice,
+    track: reel.track || (reel.musicMuted ? 'no music' : ''),
+  });
+  console.log(`\n✅ ${videoUrl} (${reel.duration.toFixed(1)}s) sent to Studio.`);
+}
+
 // ── produce, Joyscroll Game: the confirmed game and narration to MP4 ───────
 async function runProduceGame(id, work) {
   const { buildGameVideo } = require('./src/joyscroll');
@@ -215,7 +354,20 @@ async function runFinish(mode, batch, itemsJson) {
     const { updateRSSFeed } = require('./src/rss-updater');
     for (const it of summary.items) {
       // Game videos aren't stories, so they stay off the link-in-bio feed.
-      if (it.status !== 'ready' || !it.url || it.game) continue;
+      if (it.status !== 'ready' || it.game) continue;
+      // A roundup puts every story on the links page, story 1 on top: the
+      // feed is newest first, so they go in last to first.
+      if (Array.isArray(it.stories) && it.stories.length) {
+        for (const st of [...it.stories].reverse()) {
+          if (!st || !st.url) continue;
+          updateRSSFeed(
+            { headline: st.headline, url: st.url, summary: st.summary || st.headline, thumbnail: st.thumbnail || null },
+            { campaign: 'carousel', content: reelContent(batch, it.slot, st.n) }
+          );
+        }
+        continue;
+      }
+      if (!it.url) continue;
       updateRSSFeed(
         { headline: it.headline, url: it.url, summary: it.summary || it.headline, thumbnail: it.thumbnail || null },
         { campaign: 'carousel', content: `b${batch}-v${it.slot}` }

@@ -4,7 +4,8 @@
 //   utm_source    facebook | instagram
 //   utm_medium    social | link_in_bio (feed.rss, which rally.news/links lists)
 //   utm_campaign  carousel (Studio batches) | daily-video (the talking-head run)
-//   utm_content   b<batch>-v<slot> — one reel, so each video's traffic is its own row
+//   utm_content   b<batch>-v<slot> — one reel, so each video's traffic is its own row;
+//                 b<batch>-v<slot>-s<n> for story n of a roundup reel
 //
 // In GA4: Reports → Acquisition → Traffic acquisition, with "Session source /
 // medium" and "Session manual ad content" (utm_content) as dimensions.
@@ -27,10 +28,16 @@ function tagUrl(url, tags) {
   return base + (kept.length ? `?${kept.join('&')}` : '') + (hash !== undefined ? `#${hash}` : '');
 }
 
+// The content tag for one reel, or for story n of a roundup reel.
+function reelContent(batch, slot, storyN) {
+  if (!batch || !slot) return '';
+  return storyN ? `b${batch}-v${slot}-s${storyN}` : `b${batch}-v${slot}`;
+}
+
 // The two links a Carousel reel's posts carry: Facebook's first comment and
-// the Instagram link in bio.
-function captionLinks(storyUrl, batch, slot) {
-  const common = { medium: 'social', campaign: 'carousel', content: batch && slot ? `b${batch}-v${slot}` : '' };
+// the Instagram link in bio. `storyN` names one story of a roundup reel.
+function captionLinks(storyUrl, batch, slot, storyN) {
+  const common = { medium: 'social', campaign: 'carousel', content: reelContent(batch, slot, storyN) };
   return {
     facebook: tagUrl(storyUrl, { source: 'facebook', ...common }),
     instagram: tagUrl(storyUrl, { source: 'instagram', ...common }),
@@ -43,4 +50,4 @@ function feedLink(storyUrl, campaign, content) {
   return tagUrl(storyUrl, { source: 'instagram', medium: 'link_in_bio', campaign, content });
 }
 
-module.exports = { tagUrl, captionLinks, feedLink };
+module.exports = { tagUrl, captionLinks, feedLink, reelContent };

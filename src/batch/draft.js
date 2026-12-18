@@ -98,6 +98,140 @@ function buildDraft({ story, raw, pillar, sources, verification, captions, reelP
   };
 }
 
+// ── Roundup reels ─────────────────────────────────────────────────────────
+// Rally's own links page, which lists feed.rss: a roundup's Instagram link in
+// bio, since every one of its stories goes into the feed.
+const LINKS_PAGE = 'https://rally.news/links/';
+
+// The captions for a roundup, from a template — every word in them is a
+// fact-checked headline or lead, or fixed text. Facebook's first comment
+// carries every story's tracked link, numbered to match the video.
+function roundupCaptions(entries, outro, links) {
+  const count = entries.length;
+  const opener = `${count} good news stories your feed didn't show you today 🌍`;
+  const title = e => String((e.slideCopy && e.slideCopy.headline) || e.story.headline || '').trim();
+  const lead = e => {
+    const t = String((e.raw && e.raw.captionLead) || '').trim().replace(/^["'“”]+|["'“”]+$/g, '');
+    return t.length > 240 ? `${t.slice(0, 237).trim()}…` : t;
+  };
+  const tags = ['#goodnews', '#positivenews'];
+  for (const e of entries) {
+    for (const t of String((e.captions && e.captions.hashtags) || '').split(/\s+/)) {
+      if (/^#\w+$/.test(t) && !tags.some(x => x.toLowerCase() === t.toLowerCase()) && tags.length < 8) tags.push(t);
+    }
+  }
+  const hashtags = tags.join(' ');
+  const question = String(outro || '').trim();
+
+  const instagram = [
+    opener,
+    entries.map((e, i) => `${i + 1}. ${title(e)}`).join('\n'),
+    question ? `💬 ${question}` : '',
+    `🔗 All ${count} stories — link in bio`,
+    hashtags,
+  ].filter(Boolean).join('\n\n');
+
+  const facebook = [
+    opener,
+    ...entries.map((e, i) => [`${i + 1}. ${title(e)}`, lead(e)].filter(Boolean).join('\n')),
+    question ? `💬 ${question}` : '',
+    `🔗 All ${count} stories in the first comment`,
+    hashtags,
+  ].filter(Boolean).join('\n\n');
+
+  const comment = [`Read all ${count} stories:`, ...links.map((l, i) => `${i + 1}. ${l.facebook}`)].join('\n');
+
+  return {
+    facebook,
+    instagram,
+    comment,
+    link: links[0] ? links[0].facebook : '',
+    links: { facebook: links[0] ? links[0].facebook : '', instagram: LINKS_PAGE },
+  };
+}
+
+// A roundup's draft: one reel telling every story in the editor's order. Each
+// story keeps its own fact-check, sources and staged photo; the reel's lines
+// say which story they belong to; and the first shot of each story is pinned
+// to that story's photo, with a library image under it as its stand-in.
+//
+// `entries`: [{ story, slideCopy, raw, captions, pillar, sources,
+//               verification, coverUrl }] in order. `links`: each story's
+// tracked links (src/tracking.js captionLinks with its story number).
+function buildRoundupDraft({ entries, reelPlan, links }) {
+  const library = (reelPlan.library || [])
+    .map(entry => ({ ...entry, url: publicUrl(entry.key) }))
+    .filter(entry => entry.url);
+  const covers = entries.map((e, i) => catalogue.coverEntry(e.coverUrl, {
+    key: catalogue.roundupCoverKey(i + 1),
+    label: `Story ${i + 1} photo`,
+  }));
+  library.unshift(...covers.filter(Boolean));
+
+  const lines = reelPlan.lines.map(l => (l.story ? { text: l.text, part: 'story', story: l.story } : { text: l.text, part: l.part }));
+  const firstLine = new Map();
+  lines.forEach((l, i) => { if (l.story && !firstLine.has(l.story)) firstLine.set(l.story, i); });
+
+  const pinned = new Set();
+  const shots = reelPlan.shots.map(s => {
+    const n = lines[s.line] && lines[s.line].story;
+    const cover = n && covers[n - 1] && firstLine.get(n) === s.line && !pinned.has(n);
+    if (!cover) return { ...s, cover: false, thumb: publicUrl(s.key), fallbackThumb: null };
+    pinned.add(n);
+    return {
+      ...s,
+      cover: true,
+      coverKey: covers[n - 1].key,
+      thumb: covers[n - 1].url,
+      fallbackThumb: publicUrl(s.key),
+    };
+  });
+
+  const outro = (lines.find(l => l.part === 'outro') || {}).text || '';
+  const first = entries[0].story;
+
+  return {
+    version: 2,
+    kind: 'roundup',
+    createdAt: new Date().toISOString(),
+    story: {
+      headline: reelPlan.hook,
+      summary: entries.map(e => e.story.headline).join(' · '),
+      publisher: 'Rally News',
+      url: first.url,
+    },
+    stories: entries.map((e, i) => ({
+      n: i + 1,
+      article_id: e.story.article_id || null,
+      headline: e.story.headline,
+      summary: e.story.summary,
+      publisher: e.story.publisher,
+      url: e.story.url,
+      thumbnail: e.story.thumbnail || null,
+      pillar: e.pillar,
+      // The credit shown over the story's photo: the outlet that published it.
+      credit: (e.slideCopy && e.slideCopy.source) || '',
+      cover: e.coverUrl ? { url: e.coverUrl } : null,
+      researchBrief: String((e.raw && e.raw.researchBrief) || '').trim(),
+      sources: e.sources || [],
+      verification: e.verification,
+    })),
+    cover: null,
+    captions: roundupCaptions(entries, outro, links),
+    reel: {
+      script: reelPlan.script,
+      hook: reelPlan.hook || '',
+      noMusic: false,
+      mood: reelPlan.mood,
+      wordCount: reelPlan.wordCount,
+      lines,
+      shots,
+      stockedKeywords: reelPlan.stockedKeywords,
+      library,
+    },
+  };
+}
+
 // Fetch the staged cover back as a data URI for the reel, or null.
 async function fetchCover(draft) {
   const url = draft.cover && draft.cover.url;
@@ -112,4 +246,4 @@ async function fetchCover(draft) {
   }
 }
 
-module.exports = { stageCover, buildDraft, fetchCover, publicUrl };
+module.exports = { stageCover, buildDraft, buildRoundupDraft, roundupCaptions, fetchCover, publicUrl, LINKS_PAGE };

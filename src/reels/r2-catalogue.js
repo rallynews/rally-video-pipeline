@@ -439,10 +439,24 @@ function pickRequested(catalogue, keywords, used, previous) {
 const COVER_KEY = '__article-cover__';
 const COVER_LABEL = 'Article photo';
 
-// The picker entry for the article photo, or null when there isn't one.
-function coverEntry(url) {
+// A roundup reel has one article photo per story, each under its own key.
+const roundupCoverKey = n => `__article-cover-${n}__`;
+
+// Is this one of the article-photo sentinels (a single reel's or a roundup's)?
+const isCoverKey = key => /^__article-cover(-\d+)?__$/.test(String(key || ''));
+
+// The picker entry for an article photo, or null when there isn't one. With
+// no options it is a single reel's photo; a roundup passes its story's key and
+// a label naming the story.
+function coverEntry(url, options = {}) {
   if (!url) return null;
-  return { key: COVER_KEY, label: COVER_LABEL, keywords: ['article', 'cover', 'photo'], pool: 'cover', url };
+  return {
+    key: options.key || COVER_KEY,
+    label: options.label || COVER_LABEL,
+    keywords: ['article', 'cover', 'photo'],
+    pool: 'cover',
+    url,
+  };
 }
 
 const labelOf = key => path.basename(String(key || '')).replace(/\.[a-z0-9]+$/i, '');
@@ -534,6 +548,8 @@ module.exports = {
   COVER_KEY,
   COVER_LABEL,
   coverEntry,
+  roundupCoverKey,
+  isCoverKey,
   loadCatalogue,
   uploadReel,
   pickImage,

@@ -93,6 +93,14 @@ function creditFrame(source) {
   </div>`;
 }
 
+// A roundup reel's story counter, "2/6": a small pill high in the frame,
+// clear of the caption band and of the platforms' own top bar.
+function counterFrame(text) {
+  return `<div class="frame">
+    <div class="counter">${esc(text)}</div>
+  </div>`;
+}
+
 function brandFrame(logo) {
   const mark = logo
     ? `<img src="${logo}" style="width:34px;height:34px;filter:brightness(0) invert(1) drop-shadow(0 2px 6px rgba(0,0,0,0.55));">`
@@ -105,11 +113,13 @@ function brandFrame(logo) {
   </div>`;
 }
 
-function buildDocument(captions, logo, credit) {
+function buildDocument(captions, logo, credit, extra = {}) {
   const frames = [
     ...captions.map(captionFrame),
     brandFrame(logo),
     ...(credit ? [creditFrame(credit)] : []),
+    ...(extra.credits || []).map(creditFrame),
+    ...(extra.counters || []).map(counterFrame),
   ].join('\n');
   return `<!DOCTYPE html>
 <html><head>
@@ -158,6 +168,13 @@ function buildDocument(captions, logo, credit) {
     font-family:'Outfit', sans-serif; font-weight:700; font-style:italic; font-size:26px;
     color:${CREAM}; text-shadow:0 2px 6px rgba(0,0,0,0.55);
   }
+  .counter {
+    position:absolute; left:50%; top:250px; transform:translateX(-50%);
+    padding:10px 30px 12px; border-radius:999px; background:${GREEN};
+    font-family:'Outfit', sans-serif; font-weight:700; font-style:italic; font-size:54px;
+    letter-spacing:0.04em; color:${CREAM};
+    box-shadow:0 6px 22px rgba(0,0,0,0.38); text-shadow:0 1px 3px rgba(0,0,0,0.3);
+  }
   .credit {
     position:absolute; right:56px; bottom:156px;
     font-family:'Outfit', sans-serif; font-weight:500; font-size:24px;
@@ -174,9 +191,14 @@ ${frames}
 // screen for the whole reel and (when the opening shot is the article's own
 // photo) the credit for the outlet that published it.
 // `captions` are { text, hook } — hook entries get the headline treatment.
-// Returns { captions: Buffer[], brand: Buffer, credit: Buffer|null }.
-async function renderOverlays(captions, credit) {
-  const html = buildDocument(captions, logoDataUri(), credit);
+// `extra` (a roundup reel): `credits`, one per story photo, and `counters`,
+// one "n/N" badge per story.
+// Returns { captions: Buffer[], brand: Buffer, credit: Buffer|null,
+//           credits: Buffer[], counters: Buffer[] }.
+async function renderOverlays(captions, credit, extra = {}) {
+  const credits = extra.credits || [];
+  const counters = extra.counters || [];
+  const html = buildDocument(captions, logoDataUri(), credit, { credits, counters });
 
   const browser = await puppeteer.launch({
     headless: 'new',
@@ -194,13 +216,14 @@ async function renderOverlays(captions, credit) {
         document.fonts.load("600 96px 'Lora'"),
         document.fonts.load("700 128px 'Lora'"),
         document.fonts.load("italic 700 26px 'Outfit'"),
+        document.fonts.load("500 24px 'Outfit'"),
       ]));
     } catch (e) {
       console.warn(`  [reel] caption font wait warning: ${e.message}`);
     }
     await new Promise(r => setTimeout(r, 250));
 
-    const expected = captions.length + 1 + (credit ? 1 : 0);
+    const expected = captions.length + 1 + (credit ? 1 : 0) + credits.length + counters.length;
     const frames = await page.$$('.frame');
     if (frames.length !== expected) {
       throw new Error(`Expected ${expected} overlay frames, rendered ${frames.length}`);
@@ -211,14 +234,21 @@ async function renderOverlays(captions, credit) {
       images.push(await frame.screenshot({ type: 'png', omitBackground: true }));
     }
 
-    // Popped in reverse of the order they were appended in buildDocument.
-    const creditImage = credit ? images.pop() : null;
-    const brand = images.pop();
+    // Taken in the order buildDocument appended them.
+    let at = 0;
+    const take = n => images.slice(at, (at += n));
+    const captionImages = take(captions.length);
+    const [brand] = take(1);
+    const [creditImage = null] = take(credit ? 1 : 0);
+    const creditImages = take(credits.length);
+    const counterImages = take(counters.length);
     console.log(
-      `  [reel] rendered ${images.length} caption overlays + brand mark` +
-      (credit ? ' + photo credit' : '')
+      `  [reel] rendered ${captionImages.length} caption overlays + brand mark` +
+      (credit ? ' + photo credit' : '') +
+      (creditImages.length ? ` + ${creditImages.length} story photo credits` : '') +
+      (counterImages.length ? ` + ${counterImages.length} story counters` : '')
     );
-    return { captions: images, brand, credit: creditImage };
+    return { captions: captionImages, brand, credit: creditImage, credits: creditImages, counters: counterImages };
   } finally {
     await browser.close();
   }

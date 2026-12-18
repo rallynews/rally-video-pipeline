@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 
 const { writeReelScript } = require('./script-writer');
+const { writeRoundupScript } = require('./roundup-writer');
 const { planShots, resolveDraftShots } = require('./shot-planner');
 const { narrateLines, isConfigured: voiceConfigured, describeProvider } = require('./voice');
 const { renderOverlays, renderFollowCard } = require('./caption-renderer');
@@ -46,7 +47,7 @@ function storyKeywordsFor(story, slideCopy, stocked) {
 }
 
 // Decode the carousel's cover photo (a data: URI) to a file the encoder can read.
-function writeCoverImage(workDir, coverUri) {
+function writeCoverImage(workDir, coverUri, name = 'cover') {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(coverUri || ''));
   if (!match) return null;
   const ext = match[1].includes('png') ? '.png'
@@ -56,7 +57,7 @@ function writeCoverImage(workDir, coverUri) {
   // ffmpeg won't decode SVG, and the SVG cover is only ever the brand fallback
   // card — not worth opening the reel on.
   if (ext === '.svg') return null;
-  const file = path.join(workDir, `cover${ext}`);
+  const file = path.join(workDir, `${name}${ext}`);
   fs.writeFileSync(file, Buffer.from(match[2], 'base64'));
   return file;
 }
@@ -119,11 +120,77 @@ async function planReel(story, slideCopy, raw) {
   };
 }
 
+// The shot budget for a roundup: it runs about three times as long as a
+// single reel, at the same pace — roughly two cuts a line.
+function roundupBounds(lineCount) {
+  return { min: Math.max(15, Math.round(lineCount * 1.6)), max: Math.max(25, lineCount * 2 + 4) };
+}
+
+// Plan a roundup reel without building it. `entries` are the stories in the
+// editor's order, each { story, slideCopy, raw } and already fact-checked.
+// The intro line plays under the "N Good News Stories Today" title; each
+// story's lines carry `story: n`, so the draft can pin its photo and counter.
+async function planRoundup(entries) {
+  const blocked = missingPrerequisite();
+  if (blocked) throw new Error(blocked);
+
+  const lib = await catalogue.loadCatalogue();
+  if (!lib.images.length && !lib.generic.length) {
+    throw new Error(
+      `no images under ${catalogue.IMAGE_PREFIX()} or ${catalogue.GENERIC_PREFIX()} ` +
+      `in ${catalogue.VIDEO_BUCKET()} — upload b-roll before enabling reels`
+    );
+  }
+
+  const { script, hook, lines, mood, wordCount } = await writeRoundupScript(entries);
+  const storyKeywords = [...new Set(
+    entries.flatMap(e => storyKeywordsFor(e.story, e.slideCopy, lib.stocked))
+  )].slice(0, 10);
+  const shots = await planShots(
+    { headline: hook }, { pillar: 'a roundup of good news stories' },
+    script, lines, lib, storyKeywords, { bounds: roundupBounds(lines.length) }
+  );
+
+  return {
+    script,
+    hook,
+    mood,
+    wordCount,
+    lines,
+    shots: shots.map(s => ({
+      line: s.line, keywords: s.keywords, key: s.key,
+      image: catalogue.labelOf(s.key),
+      motion: s.motion, transition: s.transition,
+    })),
+    stockedKeywords: [...lib.stocked].sort(),
+    library: catalogue.libraryEntries(lib),
+  };
+}
+
+// Where each story sits in a roundup's lines: { n, first, last } for every
+// story with at least one line left after blanked lines were dropped.
+function storySpans(lines) {
+  const spans = new Map();
+  lines.forEach((l, i) => {
+    const n = Number(l.story);
+    if (!Number.isInteger(n) || n < 1) return;
+    const span = spans.get(n) || { n, first: i, last: i };
+    span.last = i;
+    spans.set(n, span);
+  });
+  return [...spans.values()].sort((a, b) => a.n - b.n);
+}
+
 // `approved` (optional) is a reviewed draft: { lines, shots, mood } with the
 // editor's changes. When present, the script/plan steps are skipped and the
 // reel is built from exactly what was approved — keywords re-resolved against
 // today's library, empty lines dropped along with their shots.
-async function generateReel(story, slideCopy, raw, coverUri, approved) {
+//
+// `extra.roundup` makes it a roundup reel: { covers: { key: dataUri },
+// stories: [{ n, coverKey, credit }] }. It is built only from an approved
+// draft; each story opens on its own photo, credited, under an "n/N" counter.
+async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {}) {
+  const roundup = extra.roundup || null;
   const blocked = missingPrerequisite();
   if (blocked) throw new Error(blocked);
   if (!(await ff.isAvailable())) {
@@ -149,9 +216,24 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
       );
     }
 
-    const storyKeywords = storyKeywordsFor(story, slideCopy, lib.stocked);
-    const coverFile = writeCoverImage(workDir, coverUri);
+    const storyKeywords = roundup
+      ? [...lib.stocked].slice(0, 6)
+      : storyKeywordsFor(story, slideCopy, lib.stocked);
     const fromApproved = Boolean(approved && Array.isArray(approved.lines));
+    if (roundup && !fromApproved) throw new Error('A roundup reel is only built from its confirmed script');
+
+    // Every usable article photo, by the key shots name it with.
+    const coverFiles = new Map();
+    const coverFile = roundup ? null : writeCoverImage(workDir, coverUri);
+    if (coverFile) coverFiles.set(COVER_KEY, coverFile);
+    if (roundup) {
+      for (const [key, uri] of Object.entries(roundup.covers || {})) {
+        if (!catalogue.isCoverKey(key)) continue;
+        const file = writeCoverImage(workDir, uri, key.replace(/[^a-z0-9-]/gi, ''));
+        if (file) coverFiles.set(key, file);
+        else console.warn(`  [reel] ${key}: the story's photo is unusable — it opens on library footage instead`);
+      }
+    }
     let script, hook, lines, mood, wordCount, plannedShots;
 
     if (fromApproved) {
@@ -163,7 +245,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
         const text = String((l && l.text) || '').replace(/\s+/g, ' ').trim();
         if (!text) return;
         keptIndex.set(i, lines.length);
-        lines.push({ text });
+        lines.push(l.story ? { text, part: l.part, story: Number(l.story) } : l.part ? { text, part: l.part } : { text });
       });
       if (!lines.length) throw new Error('Approved reel has no script lines left');
 
@@ -176,7 +258,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
       mood = String(approved.mood || 'uplifting');
       wordCount = script.split(/\s+/).length;
       plannedShots = resolveDraftShots(
-        remapped, lines.length, lib, storyKeywords, { cover: Boolean(coverFile) }
+        remapped, lines.length, lib, storyKeywords, { covers: [...coverFiles.keys()] }
       );
       const reviewed = new Set(remapped.map(s => s.key).filter(Boolean));
       const verbatim = plannedShots.filter(s => reviewed.has(s.key)).length;
@@ -196,7 +278,8 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
     }
 
     // The reel opens on the article's own photo, so the first shot is swapped
-    // for it. Counts and pacing are untouched — only what shot 1 shows.
+    // for it. Counts and pacing are untouched — only what shot 1 shows. (A
+    // roundup's photos are pinned in its draft, one per story.)
     if (coverFile) {
       plannedShots[0] = {
         ...plannedShots[0],
@@ -251,8 +334,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
 
     // 5 · pictures
     console.log('  [reel] downloading footage...');
-    const imagePaths = new Map();
-    if (coverFile) imagePaths.set(COVER_KEY, coverFile);
+    const imagePaths = new Map(coverFiles);
     for (const shot of timeline.shots) {
       if (imagePaths.has(shot.key)) continue;
       const dest = path.join(
@@ -264,8 +346,36 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
     // The photo credit belongs to the opening shot, but is held for a readable
     // minimum in case the first cut is a fast one.
     const photoCredit = coverFile ? slideCopy.source : '';
+
+    // A roundup: each story's photo credited where it plays, and its counter
+    // up from its first line to its last.
+    const storyCredits = [];
+    const storyCounters = [];
+    if (roundup) {
+      const spans = storySpans(lines);
+      const total = roundup.stories ? roundup.stories.length : spans.length;
+      for (const span of spans) {
+        const meta = (roundup.stories || []).find(x => Number(x.n) === span.n) || {};
+        const shot = timeline.shots.find(sh =>
+          sh.key === meta.coverKey && sh.line >= span.first && sh.line <= span.last);
+        if (shot && meta.credit) {
+          const start = shot.start + 0.15;
+          storyCredits.push({
+            text: meta.credit, start,
+            end: Math.min(timeline.videoDuration, start + Math.max(CREDIT_MIN, shot.duration)),
+          });
+        }
+        storyCounters.push({
+          text: `${span.n}/${total}`,
+          start: Math.max(0, timeline.lineTimings[span.first].start - 0.1),
+          end: Math.min(timeline.videoDuration, timeline.lineTimings[span.last].end + 0.2),
+        });
+      }
+    }
+
     const overlays = await renderOverlays(
-      timeline.captions.map(c => ({ text: c.text, hook: c.hook })), photoCredit
+      timeline.captions.map(c => ({ text: c.text, hook: c.hook })), photoCredit,
+      { credits: storyCredits.map(c => c.text), counters: storyCounters.map(c => c.text) }
     );
 
     const timedLayers = timeline.captions.map((cap, i) => {
@@ -284,6 +394,13 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
         end: Math.min(timeline.videoDuration, Math.max(CREDIT_MIN, timeline.shots[0].duration)),
       });
     }
+
+    [[storyCredits, overlays.credits, 'story-credit'], [storyCounters, overlays.counters, 'counter']]
+      .forEach(([timed, images, name]) => timed.forEach((t, i) => {
+        const file = path.join(workDir, `${name}-${i}.png`);
+        fs.writeFileSync(file, images[i]);
+        timedLayers.push({ file, start: t.start, end: t.end });
+      }));
 
     const brandFile = path.join(workDir, 'brand.png');
     fs.writeFileSync(brandFile, overlays.brand);
@@ -350,7 +467,9 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
       mood,
       wordCount,
       shots: timeline.shots.map(s => ({
-        key: s.key === COVER_KEY ? `article photo (${slideCopy.source || 'uncredited'})` : s.key,
+        key: s.key === COVER_KEY ? `article photo (${slideCopy.source || 'uncredited'})`
+          : catalogue.isCoverKey(s.key) ? `article photo (${s.key.replace(/\D/g, '') ? `story ${s.key.replace(/\D/g, '')}` : 'story'})`
+          : s.key,
         motion: s.motion,
         transition: s.transition,
         start: Number(s.start.toFixed(2)),
@@ -367,4 +486,4 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
   }
 }
 
-module.exports = { generateReel, planReel, isConfigured, missingPrerequisite, describeProvider };
+module.exports = { generateReel, planReel, planRoundup, storySpans, roundupBounds, isConfigured, missingPrerequisite, describeProvider };
