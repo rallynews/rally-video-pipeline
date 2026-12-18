@@ -433,6 +433,18 @@ function pickRequested(catalogue, keywords, used, previous) {
 
 // The filename, minus folder and extension — how an image is named in the
 // review app's picker. `videos/forest.jpg` → `forest`.
+// The article's own photo is not a library object, so it travels under this
+// sentinel key: in the draft's library (so Studio's picker offers it for any
+// shot), and in shot lists all the way to the encoder.
+const COVER_KEY = '__article-cover__';
+const COVER_LABEL = 'Article photo';
+
+// The picker entry for the article photo, or null when there isn't one.
+function coverEntry(url) {
+  if (!url) return null;
+  return { key: COVER_KEY, label: COVER_LABEL, keywords: ['article', 'cover', 'photo'], pool: 'cover', url };
+}
+
 const labelOf = key => path.basename(String(key || '')).replace(/\.[a-z0-9]+$/i, '');
 
 // Every image the reel could possibly cut to — the keyworded stills AND the
@@ -519,6 +531,9 @@ async function downloadObject(key, destPath) {
 }
 
 module.exports = {
+  COVER_KEY,
+  COVER_LABEL,
+  coverEntry,
   loadCatalogue,
   uploadReel,
   pickImage,

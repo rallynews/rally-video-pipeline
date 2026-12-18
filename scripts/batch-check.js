@@ -61,8 +61,18 @@ const captions = { facebook: 'FB', instagram: 'IG', link: story.url, links: capt
     assert.strictEqual(d.reel.shots[0].thumb, 'https://videos.example/drafts/cover.jpg');
     assert.strictEqual(d.reel.shots[0].fallbackThumb, 'https://videos.example/images/forest.jpg');
     assert.strictEqual(d.reel.shots[1].thumb, 'https://videos.example/images/river.jpg');
-    assert.strictEqual(d.reel.library.length, 3, 'whole library offered, generic included');
+    assert.strictEqual(d.reel.library.length, 4, 'whole library offered, generic and the article photo included');
     assert.ok(d.reel.library.every(e => e.url));
+  });
+
+  await check('(a2) the article photo leads the picker, so any shot can reuse it', () => {
+    const d = buildDraft({ story, raw: {}, pillar: 'P', sources: [], verification: {},
+      captions, reelPlan, coverUrl: 'https://videos.example/drafts/cover.jpg' });
+    assert.deepStrictEqual(d.reel.library[0],
+      { key: '__article-cover__', label: 'Article photo', keywords: ['article', 'cover', 'photo'],
+        pool: 'cover', url: 'https://videos.example/drafts/cover.jpg' });
+    const none = buildDraft({ story, raw: {}, pillar: 'P', sources: [], verification: {}, captions, reelPlan, coverUrl: null });
+    assert.ok(!none.reel.library.some(e => e.key === '__article-cover__'), 'no photo, no entry');
   });
 
   await check('(b) proofreader fields are the Studio-editable ones', () => {

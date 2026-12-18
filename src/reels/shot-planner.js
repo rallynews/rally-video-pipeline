@@ -1,7 +1,7 @@
 const path = require('path');
 
 const { chatCompletion, parseJSON } = require('../openrouter');
-const { pickImage, pickRequested, hasKey, labelOf, tokenize } = require('./r2-catalogue');
+const { pickImage, pickRequested, hasKey, labelOf, tokenize, COVER_KEY } = require('./r2-catalogue');
 const { bankPrompt, filterToBank } = require('./keywords');
 
 // Step 2 of the reel flow. Mistral reads the script back and decides where the
@@ -208,7 +208,10 @@ Plan the cuts and return the JSON described above.`,
 // Shots whose line no longer exists (the editor blanked the line) are dropped,
 // and any surviving line left with no shots gets one so the timeline never has
 // a hole.
-function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords) {
+// `options.cover`: the article photo is available for this build, so a shot the
+// editor put it on keeps it. Without it, such a shot falls back to keywords like
+// any image that has left the library.
+function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords, options = {}) {
   const used = new Set();
   let previous = null;
   const shots = [];
@@ -221,6 +224,20 @@ function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords) {
     const chosen = String(spec.key || '');
     const asked = filterToBank(spec.keywords);
 
+    // The article photo, reused. It isn't a library file, may repeat, and
+    // spends no keyword, so it skips the label check and the `used` set.
+    if (chosen === COVER_KEY && options.cover) {
+      previous = COVER_KEY;
+      shots.push({
+        line,
+        key: COVER_KEY,
+        keywords: asked.length ? asked : storyKeywords,
+        motion: clampMotion(spec.motion, shots.length),
+        transition: shots.length === 0 ? 'cut' : clampTransition(spec.transition, shots.length),
+      });
+      continue;
+    }
+
     // `image` is the label of the file the editor was looking at. The review
     // app keeps it in step with `key`, so when the two disagree the file was
     // chosen by the OLD app — which wrote the pick into the label and left the
@@ -230,6 +247,9 @@ function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords) {
     const relabelled = Boolean(spec.image && label && String(spec.image) !== label);
 
     let key = !relabelled && hasKey(catalogue, chosen) ? chosen : null;
+    if (chosen === COVER_KEY) {
+      console.warn('  [reel] the article photo is unusable — that shot falls back to library footage');
+    }
     let keywords = asked;
 
     if (!key) {

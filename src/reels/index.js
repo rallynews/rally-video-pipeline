@@ -30,8 +30,9 @@ const asm = require('./assembler');
 // How long the "Photo: <outlet>" credit stays up over the opening shot.
 const CREDIT_MIN = 2.4;
 
-// A sentinel key for the opening shot, which isn't a library object.
-const COVER_KEY = '__article-cover__';
+// A sentinel key for the article photo, which isn't a library object. It
+// always opens the reel, and the editor can reuse it on any later shot.
+const { COVER_KEY } = catalogue;
 
 function storyKeywordsFor(story, slideCopy, stocked) {
   const words = catalogue.tokenize(
@@ -149,6 +150,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
     }
 
     const storyKeywords = storyKeywordsFor(story, slideCopy, lib.stocked);
+    const coverFile = writeCoverImage(workDir, coverUri);
     const fromApproved = Boolean(approved && Array.isArray(approved.lines));
     let script, hook, lines, mood, wordCount, plannedShots;
 
@@ -173,7 +175,9 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
       hook = String(approved.hook || '').trim();
       mood = String(approved.mood || 'uplifting');
       wordCount = script.split(/\s+/).length;
-      plannedShots = resolveDraftShots(remapped, lines.length, lib, storyKeywords);
+      plannedShots = resolveDraftShots(
+        remapped, lines.length, lib, storyKeywords, { cover: Boolean(coverFile) }
+      );
       const reviewed = new Set(remapped.map(s => s.key).filter(Boolean));
       const verbatim = plannedShots.filter(s => reviewed.has(s.key)).length;
       console.log(
@@ -193,7 +197,6 @@ async function generateReel(story, slideCopy, raw, coverUri, approved) {
 
     // The reel opens on the article's own photo, so the first shot is swapped
     // for it. Counts and pacing are untouched — only what shot 1 shows.
-    const coverFile = writeCoverImage(workDir, coverUri);
     if (coverFile) {
       plannedShots[0] = {
         ...plannedShots[0],

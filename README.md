@@ -20,7 +20,7 @@ Nothing runs on a schedule; nothing is posted anywhere automatically.
 | --- | --- | --- |
 | **1 · Stories** | Studio | Pick 1–7 videos and give each a theme (a prompt or a few keywords, typed or filled from a saved theme). Studio searches Rally's own articles from the last 72 hours — widening to 7, then 14 days for a thin theme — and an AI pass suggests 5 per video, never the same story twice in a batch. You pick one per video. |
 | **2 · Scripts** | this repo, `reel-batch.yml` mode `script` | Every story in parallel: web research → story outline → fact-check pass → captions → article photo → reel script + shot plan. Each draft goes back to Studio. When the last one lands, **Slack and Telegram get "N scripts ready" with the batch's Studio link**. |
-| **Review** | Studio | Edit anything: the opening headline, every spoken line, every shot's image (searchable library picker), motion and transition, the music switch, both captions. **Confirm each script.** |
+| **Review** | Studio | Edit anything: the opening headline, every spoken line, every shot's image (searchable library picker, which also offers the article's own photo so it can come back later in the reel), motion and transition, the music switch, both captions. **Confirm each script.** |
 | **3 · Videos** | this repo, mode `produce` | Only once every script is confirmed: proofread (edited scripts only) → voice → cuts → music → MP4 + poster frame to R2, back to Studio. **Slack and Telegram get "N videos ready"** with the same link. The RSS feed (`feed.rss`) gets each finished story. |
 | **Use** | Studio | Each video with copy buttons for the Facebook caption, Instagram caption and first-comment link; a **Used** toggle; a **Joyscroll** checkbox that puts it in the app's video feed. |
 
