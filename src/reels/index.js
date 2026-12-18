@@ -6,6 +6,7 @@ const { writeReelScript } = require('./script-writer');
 const { writeRoundupScript } = require('./roundup-writer');
 const { planShots, resolveDraftShots } = require('./shot-planner');
 const { narrateLines, isConfigured: voiceConfigured, describeProvider } = require('./voice');
+const { voiceFromRecording } = require('./own-voice');
 const { renderOverlays, renderFollowCard } = require('./caption-renderer');
 const { buildTimeline } = require('./timeline');
 const { filterToBank } = require('./keywords');
@@ -62,12 +63,13 @@ function writeCoverImage(workDir, coverUri, name = 'cover') {
   return file;
 }
 
-// Why a run can't happen, or null if it can.
-function missingPrerequisite() {
+// Why a run can't happen, or null if it can. A reel read by the editor's own
+// recording needs no text-to-speech.
+function missingPrerequisite(options = {}) {
   if (!process.env.R2_ACCOUNT_ID || !process.env.R2_ACCESS_KEY_ID) {
     return 'R2 is not configured (R2_ACCOUNT_ID / R2_ACCESS_KEY_ID) — the reel pulls its footage and music from there';
   }
-  if (!voiceConfigured()) {
+  if (!options.ownVoice && !voiceConfigured()) {
     return 'no text-to-speech provider configured (set OPENROUTER_API_KEY, AZURE_SPEECH_KEY, ELEVENLABS_API_KEY or OPENAI_API_KEY)';
   }
   return null;
@@ -167,6 +169,40 @@ async function planRoundup(entries) {
   };
 }
 
+// Plan the shots for a script the editor wrote themselves (own-script.js has
+// already split it into lines). `subject` is { story, slideCopy } for a
+// single reel, or { roundup: true, hook } for a roundup.
+async function planOwnScript(lines, subject) {
+  const blocked = missingPrerequisite({ ownVoice: true });
+  if (blocked) throw new Error(blocked);
+  const lib = await catalogue.loadCatalogue();
+  if (!lib.images.length && !lib.generic.length) {
+    throw new Error(`no images under ${catalogue.IMAGE_PREFIX()} or ${catalogue.GENERIC_PREFIX()} in ${catalogue.VIDEO_BUCKET()}`);
+  }
+  const script = lines.map(l => l.text).join(' ');
+  // A script of the usual length gets the usual 15–25 cuts; a longer one
+  // keeps the same pace, about two a line.
+  const bounds = subject.roundup || lines.length > 9 ? roundupBounds(lines.length) : undefined;
+  const story = subject.roundup ? { headline: subject.hook } : subject.story;
+  const slideCopy = subject.roundup ? { pillar: 'a roundup of good news stories' } : subject.slideCopy;
+  const storyKeywords = subject.roundup
+    ? [...lib.stocked].slice(0, 10)
+    : storyKeywordsFor(subject.story, subject.slideCopy, lib.stocked);
+  const shots = await planShots(story, slideCopy, script, lines, lib, storyKeywords, bounds ? { bounds } : {});
+  return {
+    script,
+    lines,
+    wordCount: script.split(/\s+/).filter(Boolean).length,
+    shots: shots.map(s => ({
+      line: s.line, keywords: s.keywords, key: s.key,
+      image: catalogue.labelOf(s.key),
+      motion: s.motion, transition: s.transition,
+    })),
+    stockedKeywords: [...lib.stocked].sort(),
+    library: catalogue.libraryEntries(lib),
+  };
+}
+
 // Where each story sits in a roundup's lines: { n, first, last } for every
 // story with at least one line left after blanked lines were dropped.
 function storySpans(lines) {
@@ -189,9 +225,15 @@ function storySpans(lines) {
 // `extra.roundup` makes it a roundup reel: { covers: { key: dataUri },
 // stories: [{ n, coverKey, credit }] }. It is built only from an approved
 // draft; each story opens on its own photo, credited, under an "n/N" counter.
+//
+// `extra.recording` voices it with the editor's own recording instead of the
+// AI: { file, pauses: 'tighten'|'keep' } (own-voice.js). Also only from an
+// approved draft. Lines the recording skipped are dropped with their shots,
+// and the captions show what was actually said.
 async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {}) {
   const roundup = extra.roundup || null;
-  const blocked = missingPrerequisite();
+  const recording = extra.recording && extra.recording.file ? extra.recording : null;
+  const blocked = missingPrerequisite({ ownVoice: Boolean(recording) });
   if (blocked) throw new Error(blocked);
   if (!(await ff.isAvailable())) {
     throw new Error('ffmpeg/ffprobe not found on PATH — install ffmpeg to build reels');
@@ -221,6 +263,8 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       : storyKeywordsFor(story, slideCopy, lib.stocked);
     const fromApproved = Boolean(approved && Array.isArray(approved.lines));
     if (roundup && !fromApproved) throw new Error('A roundup reel is only built from its confirmed script');
+    if (recording && !fromApproved) throw new Error('A reel with your own recording is only built from its confirmed script');
+    let ownVoice = null;
 
     // Every usable article photo, by the key shots name it with.
     const coverFiles = new Map();
@@ -249,9 +293,26 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       });
       if (!lines.length) throw new Error('Approved reel has no script lines left');
 
-      const remapped = (approved.shots || [])
+      let remapped = (approved.shots || [])
         .filter(s => keptIndex.has(Number(s && s.line)))
         .map(s => ({ ...s, line: keptIndex.get(Number(s.line)) }));
+
+      // The editor's own recording: each line where it was actually said, and
+      // a line the recording skipped goes, as a blanked one does.
+      if (recording) {
+        ownVoice = await voiceFromRecording(workDir, recording.file, lines, {
+          pauses: recording.pauses, transcriber: recording.transcriber,
+        });
+        const again = new Map(ownVoice.kept.map((old, k) => [old, k]));
+        // Reported as the draft's own line numbers, blanked lines counted.
+        const original = new Map([...keptIndex].map(([orig, kept]) => [kept, orig]));
+        ownVoice.dropped = ownVoice.dropped.map(k => original.get(k));
+        lines = ownVoice.kept.map((old, k) => ({ ...lines[old], text: ownVoice.captions[k] || lines[old].text }));
+        remapped = remapped
+          .filter(s => again.has(s.line))
+          .map(s => ({ ...s, line: again.get(s.line) }));
+        if (!remapped.length) throw new Error('None of the shots survived matching your recording to the script');
+      }
 
       script = lines.map(l => l.text).join(' ');
       hook = String(approved.hook || '').trim();
@@ -292,11 +353,15 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       console.warn('  [reel] article cover photo unusable — opening on library footage instead');
     }
 
-    // 3 · voice
-    const voice = await narrateLines(lines);
-    const { files: voiceFiles, durations } = await asm.normalizeVoiceClips(
-      workDir, voice.clips, voice.ext
-    );
+    // 3 · voice — the AI's, line by line, or the editor's own, cut into lines
+    let voice, voiceFiles, durations;
+    if (ownVoice) {
+      voice = { label: 'Your own recording' };
+      ({ files: voiceFiles, durations } = ownVoice);
+    } else {
+      voice = await narrateLines(lines);
+      ({ files: voiceFiles, durations } = await asm.normalizeVoiceClips(workDir, voice.clips, voice.ext));
+    }
     const spoken = durations.reduce((a, b) => a + b, 0);
     console.log(`  [reel] narration recorded — ${spoken.toFixed(1)}s of speech`);
 
@@ -304,7 +369,8 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
     // is never densified: splitting a long shot pulls a fresh image out of the
     // library, and the editor only ever approved the ones they were shown.
     const timeline = buildTimeline(
-      lines, plannedShots, durations, lib, hook, { densify: !fromApproved }
+      lines, plannedShots, durations, lib, hook,
+      { densify: !fromApproved, gaps: ownVoice ? ownVoice.gaps : null }
     );
     console.log(
       `  [reel] timeline: ${timeline.shots.length} shots over ` +
@@ -477,6 +543,13 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       })),
       captions: timeline.captions.map(c => c.text),
       voice: voice.label,
+      // What matching the recording to the script found, for Studio to show.
+      recording: ownVoice ? {
+        matchRate: Number(ownVoice.matchRate.toFixed(3)),
+        dropped: ownVoice.dropped,
+        pauses: ownVoice.gaps ? 'keep' : 'tighten',
+        seconds: Number(ownVoice.duration.toFixed(1)),
+      } : null,
       track,
       musicMuted: muted,
       outroSource: outroVideo ? outroKey : 'rendered fallback card',
@@ -486,4 +559,4 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
   }
 }
 
-module.exports = { generateReel, planReel, planRoundup, storySpans, roundupBounds, isConfigured, missingPrerequisite, describeProvider };
+module.exports = { generateReel, planReel, planRoundup, planOwnScript, storySpans, roundupBounds, isConfigured, missingPrerequisite, describeProvider };

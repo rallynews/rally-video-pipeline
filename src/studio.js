@@ -65,6 +65,36 @@ async function call(method, params, body, { attempts = 4 } = {}) {
 }
 
 const get = (params) => call('GET', params, null);
+
+// The editor's own recording for a slot being produced, as raw bytes. Studio
+// keeps it in a folder the web can't reach; only this key can fetch it.
+async function recording(id) {
+  const url = new URL(baseUrl());
+  url.searchParams.set('action', 'recording');
+  url.searchParams.set('id', String(id));
+  let lastError;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'X-Carousel-Key': key(), 'User-Agent': 'rally-video-pipeline' },
+        signal: AbortSignal.timeout(180000),
+      });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      const text = await res.text();
+      let msg = text.slice(0, 200);
+      try { msg = JSON.parse(text).error || msg; } catch { /* not JSON */ }
+      const err = new Error(`Studio GET recording: HTTP ${res.status} ${msg}`.trim());
+      err.status = res.status;
+      if (!TRANSIENT.has(res.status)) throw err;
+      lastError = err;
+    } catch (err) {
+      if (err.status && !TRANSIENT.has(err.status)) throw err;
+      lastError = err;
+    }
+    if (attempt < 4) await sleep(2000 * Math.pow(2, attempt - 1));
+  }
+  throw lastError;
+}
 const post = (body) => call('POST', {}, body);
 
 module.exports = {
@@ -72,6 +102,7 @@ module.exports = {
   job: (batch, mode, item) => get({ action: 'job', batch, mode, item }),
   // One slot's story (and, for produce, its confirmed draft).
   work: (id, mode) => get({ action: 'work', id, mode }),
+  recording,
   scriptDone: (id, draft) => post({ action: 'script_done', id, draft }),
   produceDone: (id, result) => post({ action: 'produce_done', id, ...result }),
   failed: (id, mode, error) => post({ action: 'failed', id, mode, error: String(error || '').slice(0, 1000) }),

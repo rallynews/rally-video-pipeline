@@ -98,6 +98,15 @@ jobs:
           fi
           ffmpeg -version | head -1
 
+      # A video voiced by the editor's own recording is transcribed with
+      # faster-whisper, installed into a virtualenv on first use
+      # (src/reels/own-voice.js); this just makes sure Python can make one.
+      - name: Set up Python
+        if: inputs.mode == 'produce'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install dependencies
         env:
           CAROUSEL_API_KEY: ''
@@ -124,6 +133,8 @@ jobs:
           REELS_VOICE: ${{ vars.REELS_VOICE }}
           REELS_TTS_MODEL: ${{ vars.REELS_TTS_MODEL }}
           REELS_VOICE_PROVIDER: ${{ vars.REELS_VOICE_PROVIDER }}
+          # Whisper model for an editor's own recording (default small.en).
+          REELS_STT_MODEL: ${{ vars.REELS_STT_MODEL }}
           # Joyscroll Game videos: a happy woman's voice is picked by default;
           # these pin one instead (GAME_VOICE takes the same names REELS_VOICE does).
           GAME_VOICE: ${{ vars.GAME_VOICE }}

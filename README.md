@@ -81,6 +81,48 @@ npm run roundup-check                   # offline checks of the script, draft, c
 npm run roundup-check -- --render       # …and build a six-story MP4 with tones and coloured stills
 ```
 
+### Your own script and your own voice
+
+Two options at script review, for Rally Reels and Good News Roundups (Joyscroll
+Game videos keep their typed narration). Leave them alone and the AI writes and
+voices the video exactly as before.
+
+- **My own script** (Studio's *Use my own script*): the editor's text replaces
+  the AI's. Studio re-runs the script stage for that video alone, with
+  `own_script` in its work (`batch.js` → `runOwnScript`). No new research: the
+  draft's fact-checked outline, sources, photo and captions stay.
+  `src/reels/own-script.js` splits the text into lines exactly as typed (a line
+  per sentence; a run-on sentence is split at a comma), the shots are planned
+  for it as for any script, and `checkOwnScript` lists anything the research
+  doesn't back up. It only **flags** — the editor's words are never changed.
+  A roundup's text is blank-line-separated parts: the intro, one per story in
+  the video's order, then the closing question.
+- **My recording** (Studio's *Voice: My recording*): the editor records the
+  script in the browser or uploads a recording of it. At produce time
+  `src/reels/own-voice.js` replaces the AI voice with it:
+  1. the recording is cleaned up (rumble cut, light denoise);
+  2. faster-whisper (`scripts/stt/transcribe.py`, model `REELS_STT_MODEL`,
+     default `small.en`) finds when every word starts and ends, with the script
+     as its prompt. It is installed into a virtualenv on first use, and the
+     model downloads from Hugging Face then: about a minute on a runner, free;
+  3. the words are lined up with the script's (a word-level alignment), so each
+     line knows where it sits in the recording. A count-in or a sign-off belongs
+     to no line; a line that wasn't said is left out with its shots;
+  4. each line is cut out as its own clip and the reel is built from those
+     exactly as from the AI voice's clips — every shot timed to what was said.
+  Captions show what was actually said: a matched word keeps the script's
+  spelling, an ad-lib comes from the transcript, a skipped word goes, "um"s
+  stay in the audio only. **Pauses**: *tighten* (default) gives the gaps between
+  lines the AI voice's beat and shortens hesitations inside a line; *keep*
+  leaves the recording's own pacing. A recording that doesn't follow the script
+  (under half its words found) fails the video with a message saying so.
+
+```bash
+npm run own-voice-check                          # offline checks of alignment, pauses and script splitting
+npm run own-voice-check -- --render              # …and build a reel from a synthetic espeak-ng recording
+npm run own-voice-check -- --render --whisper    # …transcribed by faster-whisper itself
+```
+
 ### Joyscroll Game videos
 
 The second kind of Carousel batch (choose **Joyscroll Game** instead of **Rally
