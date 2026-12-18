@@ -7,10 +7,20 @@
     <link>https://rallynews.com</link>
     <description>The most uplifting and viral positive news stories, curated daily by Rally News.</description>
     <language>en-us</language>
-    <lastBuildDate>Mon, 14 Dec 2026 11:04:40 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 18 Dec 2026 10:17:05 GMT</lastBuildDate>
     <atom:link href="https://raw.githubusercontent.com/rallynews/rally-video-pipeline/main/feed.rss" rel="self" type="application/rss+xml"/>
 
     <item>
+      <title>Greek firefighters bring Christmas joy to children with cancer at Agia Sofia hospital</title>
+      <link>https://rally.news/categories/entertainment/?article=Greek%2Bfirefighters%2Bbring%2BChristmas%2Bjoy%2Bto%2Bchildren%2Bwith%2Bcancer%2Bat%2BAgia%2BSofia%2Bhospital&amp;id=15494&amp;utm_source=instagram&amp;utm_medium=link_in_bio&amp;utm_campaign=carousel&amp;utm_content=b12-v1</link>
+      <description>Members of the fire service spread smiles, gifts and joy to children and parents, brightening their day with their visit.</description>
+      <pubDate>Fri, 18 Dec 2026 10:17:05 GMT</pubDate>
+      <guid isPermaLink="true">https://rally.news/categories/entertainment/?article=Greek%2Bfirefighters%2Bbring%2BChristmas%2Bjoy%2Bto%2Bchildren%2Bwith%2Bcancer%2Bat%2BAgia%2BSofia%2Bhospital&amp;id=15494</guid>
+      <enclosure url="https://images.euronews.com/articles/stories/10/03/32/94/1200x675_cmsv2_c7db863a-8d53-51d5-845e-d560071b7695-10033294.jpg" type="image/jpeg" length="0"/>
+      <media:content url="https://images.euronews.com/articles/stories/10/03/32/94/1200x675_cmsv2_c7db863a-8d53-51d5-845e-d560071b7695-10033294.jpg" medium="image"/>
+    </item>
+
+<item>
       <title>We may have spotted the first exomoons</title>
       <link>https://rally.news/categories/ai/?article=We%2Bmay%2Bhave%2Bspotted%2Bthe%2Bfirst%2Bexomoons&amp;id=15352&amp;utm_source=instagram&amp;utm_medium=link_in_bio&amp;utm_campaign=carousel&amp;utm_content=b9-v2</link>
       <description>Researchers have found potential evidence of large exomoons orbiting a planet in the Orion Nebula, a discovery that could confirm their existence for the first time. If confirmed, this would help scientists better understand planet formation and the prevalence of moons beyond our Solar System. The finding is a step forward in the search for celestial bodies beyond our own neighborhood.</description>
@@ -421,14 +431,6 @@
       <link>https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</link>
       <description>The two-seater ambulance can reach a top speed of 120 kilometres per hour and is designed for inaccessible off-road terrain.</description>
       <pubDate>Sat, 25 Jul 2026 05:01:53 GMT</pubDate>
-      <guid isPermaLink="true">https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</guid>
-    </item>
-
-<item>
-      <title>Health: Solar-powered ambulances soon heading to Kenya</title>
-      <link>https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</link>
-      <description>The two-seater ambulance can reach a top speed of 120 kilometres per hour and is designed for inaccessible off-road terrain.</description>
-      <pubDate>Fri, 24 Jul 2026 21:04:04 GMT</pubDate>
       <guid isPermaLink="true">https://rally.news/categories/transportation/?article=Health%3A%2BSolar-powered%2Bambulances%2Bsoon%2Bheading%2Bto%2BKenya</guid>
     </item>
   </channel>
