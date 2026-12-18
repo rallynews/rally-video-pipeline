@@ -12,7 +12,8 @@
     "review-check": "node scripts/review-check.js",
     "batch-check": "node scripts/batch-check.js",
     "game-check": "node scripts/game-check.js",
-    "roundup-check": "node scripts/roundup-check.js"
+    "roundup-check": "node scripts/roundup-check.js",
+    "own-voice-check": "node scripts/own-voice-check.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.600.0",

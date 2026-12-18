@@ -11,9 +11,11 @@
 //       story → research → copy → fact-check → captions → cover photo →
 //       reel script + shot plan, posted to Studio as the slot's draft
 //       (a Good News Roundup slot: every story researched and checked, then
-//       one script telling them all)
+//       one script telling them all; an editor's own script: no research, its
+//       lines split as typed, the shots planned and its claims flagged)
 //   node batch.js produce <item>
-//       the confirmed draft → proofread (if edited) → voice, cut, music →
+//       the confirmed draft → proofread (if edited) → voice (the AI's, or the
+//       editor's own recording, lined up with the script), cut, music →
 //       MP4 + poster to R2, posted to Studio as the finished video
 //   node batch.js finish <script|produce> <batch> [itemsJson]
 //       once the stage is done: the "ready" message to Slack and Telegram
@@ -43,6 +45,20 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+// The editor's own recording for this slot, written to a temp file, or null
+// when the video uses the AI voice. Removed by the caller.
+async function fetchRecording(id, work) {
+  const rec = work.recording;
+  if (!rec || !rec.use) return null;
+  console.log(`\n🎙️  Fetching your recording (${rec.name || 'audio'})...`);
+  const bytes = await studio.recording(id);
+  if (!bytes.length) throw new Error('Your recording came back empty from Studio — upload it again');
+  const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'rally-rec-'));
+  const file = require('path').join(dir, 'source');
+  fs.writeFileSync(file, bytes);
+  return { file, dir, pauses: rec.pauses === 'keep' ? 'keep' : 'tighten' };
+}
+
 function setOutput(name, value) {
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
   console.log(`${name}=${value}`);
@@ -66,6 +82,7 @@ async function runScript(id) {
 
   const work = await studio.work(id, 'script');
   const story = work.story;
+  if (work.own_script) return runOwnScript(id, work);
   if (story && story.kind === 'roundup') return runScriptRoundup(id, work);
   if (!story || !story.headline) throw new Error('Studio sent no story for this slot');
   console.log(`📰 Video ${work.slot} of batch ${work.batch_id}: "${story.headline}"`);
@@ -170,6 +187,73 @@ async function runScriptRoundup(id, work) {
   console.log('\n✅ Roundup script sent to Studio.');
 }
 
+// ── script, the editor's own: their words, the shots planned for them ──────
+// No new research: the slot's existing draft already holds the fact-checked
+// outline, sources, photo and captions. The editor's text is split into lines
+// as typed, the cuts are planned for it, and anything in it the research
+// doesn't back up is flagged — never changed.
+async function runOwnScript(id, work) {
+  const { buildFromRaw } = require('./src/story/copy-generator');
+  const reels = require('./src/reels');
+  const { splitOwnScript, checkOwnScript } = require('./src/reels/own-script');
+  const { buildDraft, buildRoundupDraft } = require('./src/batch/draft');
+
+  const old = work.draft;
+  const text = String((work.own_script && work.own_script.text) || '');
+  if (!old || !old.reel) throw new Error('This video has no script yet to replace — write it with the AI first');
+  const roundup = old.kind === 'roundup';
+  const stories = roundup && Array.isArray(old.stories) ? old.stories : [];
+  console.log(`✍️  Video ${work.slot} of batch ${work.batch_id}: your own script` + (roundup ? ` (a roundup of ${stories.length})` : ''));
+
+  const lines = splitOwnScript(text, { kind: roundup ? 'roundup' : 'reel', storyCount: stories.length });
+  console.log(`   ${lines.length} lines`);
+
+  console.log('\n🔎 Checking your script against the research...');
+  const check = await checkOwnScript(lines, roundup
+    ? stories.map(st => ({ label: st.headline, brief: [st.researchBrief, st.summary].filter(Boolean).join('\n') }))
+    : [{ label: old.story.headline, brief: [old.researchBrief, old.story.summary].filter(Boolean).join('\n') }]);
+  console.log(check.ran ? `   ${check.flags.length} claim(s) to look at` : '   (check skipped)');
+
+  console.log('\n🎬 Planning the cuts for your script...');
+  let draft;
+  if (roundup) {
+    const plan = await reels.planOwnScript(lines, { roundup: true, hook: old.reel.hook });
+    const entries = stories.map(st => ({
+      story: { headline: st.headline, summary: st.summary, publisher: st.publisher, url: st.url,
+        thumbnail: st.thumbnail, article_id: st.article_id },
+      pillar: st.pillar,
+      slideCopy: { source: st.credit || '' },
+      raw: { researchBrief: st.researchBrief || '' },
+      sources: st.sources || [],
+      verification: st.verification,
+      coverUrl: st.cover && st.cover.url,
+    }));
+    draft = buildRoundupDraft({
+      entries,
+      reelPlan: { ...plan, hook: old.reel.hook, mood: old.reel.mood },
+      links: stories.map(() => ({ facebook: '', instagram: '' })),
+    });
+    // The editor's captions and links stay as they were.
+    draft.captions = old.captions;
+  } else {
+    const { slideCopy } = buildFromRaw(old.raw, old.story);
+    const plan = await reels.planOwnScript(lines, { story: old.story, slideCopy });
+    draft = buildDraft({
+      story: old.story, raw: old.raw, pillar: old.pillar, sources: old.sources || [],
+      verification: old.verification, captions: old.captions || {},
+      reelPlan: { ...plan, hook: old.reel.hook, mood: old.reel.mood },
+      coverUrl: old.cover && old.cover.url,
+    });
+    draft.captions = old.captions;
+  }
+  draft.reel.noMusic = Boolean(old.reel.noMusic);
+  draft.ownScript = { text, flags: check.flags, checked: check.ran, at: new Date().toISOString() };
+  console.log(`   ${draft.reel.lines.length} lines, ${draft.reel.shots.length} shots`);
+
+  await studio.scriptDone(id, draft);
+  console.log('\n✅ Your script, with its shots, sent to Studio.');
+}
+
 // ── produce: one slot, confirmed draft to MP4 ──────────────────────────────
 async function runProduce(id) {
   const { buildFromRaw } = require('./src/story/copy-generator');
@@ -204,7 +288,13 @@ async function runProduce(id) {
     coverUri = await getCoverImage(story);
   }
 
-  const reel = await reels.generateReel(story, slideCopy, draft.raw, coverUri, draft.reel);
+  const recording = await fetchRecording(id, work);
+  let reel;
+  try {
+    reel = await reels.generateReel(story, slideCopy, draft.raw, coverUri, draft.reel, { recording });
+  } finally {
+    if (recording) fs.rmSync(recording.dir, { recursive: true, force: true });
+  }
 
   const base = `reels/${today()}/${slugify(story.headline)}-b${work.batch_id}-${work.slot}`;
   const videoUrl = await uploadObject(reel.buffer, `${base}.mp4`, 'video/mp4');
@@ -229,6 +319,7 @@ async function runProduce(id) {
     captions: { facebook: captions.facebook || '', instagram: captions.instagram || '', link: links.facebook, links },
     proofreading,
     voice: reel.voice,
+    recording: reel.recording,
     track: reel.track || (reel.musicMuted ? 'no music' : ''),
   });
   console.log(`\n✅ ${videoUrl} sent to Studio.`);
@@ -261,12 +352,19 @@ async function runProduceRoundup(id, work) {
     else console.warn(`   Story ${st.n}: no photo — it opens on library footage`);
   }
 
-  const reel = await reels.generateReel(draft.story, {}, null, null, draft.reel, {
-    roundup: {
-      covers,
-      stories: stories.map(st => ({ n: st.n, coverKey: roundupCoverKey(st.n), credit: st.credit || '' })),
-    },
-  });
+  const recording = await fetchRecording(id, work);
+  let reel;
+  try {
+    reel = await reels.generateReel(draft.story, {}, null, null, draft.reel, {
+      roundup: {
+        covers,
+        stories: stories.map(st => ({ n: st.n, coverKey: roundupCoverKey(st.n), credit: st.credit || '' })),
+      },
+      recording,
+    });
+  } finally {
+    if (recording) fs.rmSync(recording.dir, { recursive: true, force: true });
+  }
 
   const base = `reels/${today()}/roundup-${stories.length}-stories-b${work.batch_id}-${work.slot}`;
   const videoUrl = await uploadObject(reel.buffer, `${base}.mp4`, 'video/mp4');
@@ -300,6 +398,7 @@ async function runProduceRoundup(id, work) {
     },
     proofreading,
     voice: reel.voice,
+    recording: reel.recording,
     track: reel.track || (reel.musicMuted ? 'no music' : ''),
   });
   console.log(`\n✅ ${videoUrl} (${reel.duration.toFixed(1)}s) sent to Studio.`);

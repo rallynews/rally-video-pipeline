@@ -84,6 +84,10 @@ function densify(shots, catalogue) {
 // approved plan is paced without it.
 function buildTimeline(lines, shots, durations, catalogue, hook, options) {
   const opts = options || {};
+  // `opts.gaps[i]`, when a number, is the pause after line i instead of the
+  // usual beat — an editor's own recording with "keep my pauses" on.
+  const gapFor = i => (i === lines.length - 1 ? TAIL
+    : (opts.gaps && Number.isFinite(opts.gaps[i]) ? opts.gaps[i] : gapAfter(lines[i].text)));
   if (lines.length !== durations.length) {
     throw new Error(`Timeline mismatch: ${lines.length} lines vs ${durations.length} voice clips`);
   }
@@ -100,7 +104,7 @@ function buildTimeline(lines, shots, durations, catalogue, hook, options) {
     t += durations[i];
     lineTimings.push({ start, end: t });
 
-    const gap = i === lines.length - 1 ? TAIL : gapAfter(lines[i].text);
+    const gap = gapFor(i);
     segments.push({ type: 'silence', duration: gap });
     t += gap;
   }
@@ -113,7 +117,7 @@ function buildTimeline(lines, shots, durations, catalogue, hook, options) {
   const spans = [];
   let spanStart = 0;
   for (let i = 0; i < lines.length; i++) {
-    const gap = i === lines.length - 1 ? TAIL : gapAfter(lines[i].text);
+    const gap = gapFor(i);
     const spanEnd = lineTimings[i].end + gap;
     spans.push({ start: spanStart, end: spanEnd });
     spanStart = spanEnd;
