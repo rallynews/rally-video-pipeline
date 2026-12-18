@@ -1,7 +1,7 @@
 const path = require('path');
 
 const { chatCompletion, parseJSON } = require('../openrouter');
-const { pickImage, pickRequested, hasKey, labelOf, tokenize, COVER_KEY } = require('./r2-catalogue');
+const { pickImage, pickRequested, hasKey, labelOf, tokenize, COVER_KEY, isCoverKey } = require('./r2-catalogue');
 const { bankPrompt, filterToBank } = require('./keywords');
 
 // Step 2 of the reel flow. Mistral reads the script back and decides where the
@@ -33,7 +33,7 @@ function clampTransition(value, i) {
 
 // Force the plan into the 15–25 shot window the brief asks for, weighting each
 // line by how much of the script it carries so long lines get the extra cuts.
-function rebalanceShotCounts(counts, lines) {
+function rebalanceShotCounts(counts, lines, bounds = SHOT_BOUNDS) {
   const weights = lines.map(l => Math.max(1, l.text.split(/\s+/).length));
   let total = counts.reduce((a, b) => a + b, 0);
 
@@ -43,9 +43,9 @@ function rebalanceShotCounts(counts, lines) {
     .map(x => x.i);
 
   let guard = 0;
-  while (total < SHOT_BOUNDS.min && guard++ < 200) {
+  while (total < bounds.min && guard++ < 200) {
     for (const i of order) {
-      if (total >= SHOT_BOUNDS.min) break;
+      if (total >= bounds.min) break;
       if (counts[i] < 3) { counts[i]++; total++; }
     }
     if (order.every(i => counts[i] >= 3)) break;
@@ -53,9 +53,9 @@ function rebalanceShotCounts(counts, lines) {
 
   guard = 0;
   const reverse = [...order].reverse();
-  while (total > SHOT_BOUNDS.max && guard++ < 200) {
+  while (total > bounds.max && guard++ < 200) {
     for (const i of reverse) {
-      if (total <= SHOT_BOUNDS.max) break;
+      if (total <= bounds.max) break;
       if (counts[i] > 1) { counts[i]--; total--; }
     }
     if (reverse.every(i => counts[i] <= 1)) break;
@@ -66,7 +66,7 @@ function rebalanceShotCounts(counts, lines) {
 
 // Turn the model's per-line plan into a flat, validated shot list with a real
 // R2 object key on every shot.
-function resolveShots(plan, lines, catalogue, storyKeywords) {
+function resolveShots(plan, lines, catalogue, storyKeywords, bounds = SHOT_BOUNDS) {
   const byLine = new Map();
   for (const entry of Array.isArray(plan) ? plan : []) {
     const idx = Number(entry && entry.index);
@@ -79,7 +79,7 @@ function resolveShots(plan, lines, catalogue, storyKeywords) {
     const raw = (byLine.get(i) || []).length;
     return Math.min(3, Math.max(1, raw || 2));
   });
-  rebalanceShotCounts(counts, lines);
+  rebalanceShotCounts(counts, lines, bounds);
 
   const used = new Set();
   let previous = null;
@@ -114,7 +114,10 @@ function resolveShots(plan, lines, catalogue, storyKeywords) {
   return shots;
 }
 
-async function planShots(story, slideCopy, script, lines, catalogue, storyKeywords) {
+// `options.bounds` overrides the shot count window (a roundup reel runs about
+// three times as long, so it needs about three times the cuts).
+async function planShots(story, slideCopy, script, lines, catalogue, storyKeywords, options = {}) {
+  const bounds = options.bounds || SHOT_BOUNDS;
   // Words the library can answer today. Keywords with no image behind them are
   // still legal — they fall through to the generic pool — but the planner is
   // pointed at the stocked ones first so most cuts land on a real subject.
@@ -134,7 +137,7 @@ Your job: decide where the picture CUTS, and what it cuts TO.
 PACING — this is the whole point:
 - The picture changes every 1–2 seconds. It should never sit still on one image for long.
 - Each line of script is roughly 2–4 seconds of speech. Give a short line 1 shot, a normal line 2 shots, a long or high-energy line 3 shots.
-- Aim for ${SHOT_BOUNDS.min}–${SHOT_BOUNDS.max} shots across the whole video.
+- Aim for ${bounds.min}–${bounds.max} shots across the whole video.
 
 KEYWORDS — the only thing that picks the image:
 - For each shot give 1–3 keywords describing what should be on screen at that exact moment.
@@ -188,7 +191,7 @@ Plan the cuts and return the JSON described above.`,
     console.warn(`  [reel] shot planning call failed (${err.message}) — using default pacing.`);
   }
 
-  const shots = resolveShots(plan, lines, catalogue, storyKeywords);
+  const shots = resolveShots(plan, lines, catalogue, storyKeywords, bounds);
   console.log(`  [reel] planned ${shots.length} shots across ${lines.length} lines`);
   return shots;
 }
@@ -208,10 +211,15 @@ Plan the cuts and return the JSON described above.`,
 // Shots whose line no longer exists (the editor blanked the line) are dropped,
 // and any surviving line left with no shots gets one so the timeline never has
 // a hole.
-// `options.cover`: the article photo is available for this build, so a shot the
-// editor put it on keeps it. Without it, such a shot falls back to keywords like
-// any image that has left the library.
+// `options.covers`: the article-photo keys usable in this build (a single
+// reel's, or each roundup story's whose photo could be fetched). A shot the
+// editor put one of them on keeps it, and a roundup shot pinned to its story's
+// photo (`cover` with a `coverKey`) opens on that photo. An unusable photo
+// falls back to the shot's library image, or to keywords, like any image that
+// has left the library. `options.cover: true` is the single reel's shorthand.
 function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords, options = {}) {
+  const covers = new Set(options.covers || []);
+  if (options.cover) covers.add(COVER_KEY);
   const used = new Set();
   let previous = null;
   const shots = [];
@@ -224,13 +232,16 @@ function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords, opti
     const chosen = String(spec.key || '');
     const asked = filterToBank(spec.keywords);
 
-    // The article photo, reused. It isn't a library file, may repeat, and
-    // spends no keyword, so it skips the label check and the `used` set.
-    if (chosen === COVER_KEY && options.cover) {
-      previous = COVER_KEY;
+    // An article photo: a roundup story's opening shot, or one reused by the
+    // editor. It isn't a library file, may repeat, and spends no keyword, so
+    // it skips the label check and the `used` set.
+    const photo = spec.cover && spec.coverKey && covers.has(spec.coverKey) ? spec.coverKey
+      : isCoverKey(chosen) && covers.has(chosen) ? chosen : null;
+    if (photo) {
+      previous = photo;
       shots.push({
         line,
-        key: COVER_KEY,
+        key: photo,
         keywords: asked.length ? asked : storyKeywords,
         motion: clampMotion(spec.motion, shots.length),
         transition: shots.length === 0 ? 'cut' : clampTransition(spec.transition, shots.length),
@@ -247,7 +258,7 @@ function resolveDraftShots(draftShots, lineCount, catalogue, storyKeywords, opti
     const relabelled = Boolean(spec.image && label && String(spec.image) !== label);
 
     let key = !relabelled && hasKey(catalogue, chosen) ? chosen : null;
-    if (chosen === COVER_KEY) {
+    if (isCoverKey(chosen)) {
       console.warn('  [reel] the article photo is unusable — that shot falls back to library footage');
     }
     let keywords = asked;

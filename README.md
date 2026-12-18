@@ -45,6 +45,42 @@ button; the other slots are unaffected. A slot whose job dies without reporting
 (timeout, cancellation) is marked failed by the `finish` job, so nothing sits
 "running" forever. Runs for the same batch queue rather than overlap.
 
+### Good News Roundup videos
+
+The third kind of Carousel batch (choose **Good News Roundup** in Studio). One
+reel tells 3–7 stories — six by default — in the order the editor picked them
+from the last 48 hours (widening to 3, then 7 days for a thin theme; the theme
+is optional).
+
+| Part | What plays |
+| --- | --- |
+| **Intro** | One spoken line, reworded every time, along the lines of *"Here are six good news stories your social media feed definitely didn't show you today"*, under the on-screen title **6 Good News Stories Today** (editable like any opening headline). |
+| **Each story** | 2–3 spoken lines, opening on that story's own article photo with its photo credit, under a green **n/N** counter that stays up for the whole story. |
+| **Outro** | A short question inviting comments, then the Follow Us card. |
+
+- **Script run** (`batch.js` → `runScriptRoundup`): every story goes through
+  exactly what a single reel's story does — research, outline, fact-check, photo
+  — two at a time; then `src/reels/roundup-writer.js` writes one script from
+  the checked outlines only. A story the model skips is told from its own
+  checked headline and result. Words per story shrink with the count (40 for
+  three, 25 for six, 21 for seven) so the reel lands around 80 seconds, under
+  Facebook's 90-second limit for Reels.
+- **The draft** tags every line with its part (`intro`, `story` + `story: n`,
+  `outro`), pins each story's first shot to its photo (`cover` +
+  `coverKey: __article-cover-n__`, with a library stand-in under it), and puts
+  every story photo at the top of the image picker so it can come back later.
+- **Captions** come from a template of the checked headlines and leads:
+  Instagram lists every story with "All N stories — link in bio"; Facebook adds
+  each lead and points to the first comment, which lists every story's tracked
+  link (`utm_content=b<batch>-v<video>-s<n>`).
+- **Finish**: every story goes into `feed.rss`, story 1 on top, so the
+  Instagram links page (rally.news/links) lists them all.
+
+```bash
+npm run roundup-check                   # offline checks of the script, draft, captions and builder
+npm run roundup-check -- --render       # …and build a six-story MP4 with tones and coloured stills
+```
+
 ### Joyscroll Game videos
 
 The second kind of Carousel batch (choose **Joyscroll Game** instead of **Rally
