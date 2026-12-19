@@ -7,6 +7,7 @@ const { writeRoundupScript } = require('./roundup-writer');
 const { planShots, resolveDraftShots } = require('./shot-planner');
 const { narrateLines, isConfigured: voiceConfigured, describeProvider } = require('./voice');
 const { voiceFromRecording } = require('./own-voice');
+const ownVideo = require('./own-video');
 const { renderOverlays, renderFollowCard } = require('./caption-renderer');
 const { buildTimeline } = require('./timeline');
 const { filterToBank } = require('./keywords');
@@ -31,6 +32,10 @@ const asm = require('./assembler');
 
 // How long the "Photo: <outlet>" credit stays up over the opening shot.
 const CREDIT_MIN = 2.4;
+
+// The music bed under the editor's own recording: a little lower than under
+// the AI voice (0.42), so a home mic still cuts through.
+const OWN_VOICE_MUSIC = 0.32;
 
 // A sentinel key for the article photo, which isn't a library object. It
 // always opens the reel, and the editor can reuse it on any later shot.
@@ -229,7 +234,9 @@ function storySpans(lines) {
 // `extra.recording` voices it with the editor's own recording instead of the
 // AI: { file, pauses: 'tighten'|'keep' } (own-voice.js). Also only from an
 // approved draft. Lines the recording skipped are dropped with their shots,
-// and the captions show what was actually said.
+// and the captions show what was actually said. With `kind: 'video'` the
+// recording is a camera clip, also shown in a corner as the editor speaks:
+// `pip: { corner, style }` (own-video.js).
 async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {}) {
   const roundup = extra.roundup || null;
   const recording = extra.recording && extra.recording.file ? extra.recording : null;
@@ -265,6 +272,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
     if (roundup && !fromApproved) throw new Error('A roundup reel is only built from its confirmed script');
     if (recording && !fromApproved) throw new Error('A reel with your own recording is only built from its confirmed script');
     let ownVoice = null;
+    let camera = null;
 
     // Every usable article photo, by the key shots name it with.
     const coverFiles = new Map();
@@ -300,8 +308,11 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       // The editor's own recording: each line where it was actually said, and
       // a line the recording skipped goes, as a blanked one does.
       if (recording) {
-        ownVoice = await voiceFromRecording(workDir, recording.file, lines, {
-          pauses: recording.pauses, transcriber: recording.transcriber,
+        // "My video": the camera clip, steadied, so its sound and picture
+        // share one clock; the voice is taken from it as from a recording.
+        if (recording.kind === 'video') camera = await ownVideo.normalizeCamera(workDir, recording.file);
+        ownVoice = await voiceFromRecording(workDir, camera ? camera.path : recording.file, lines, {
+          pauses: recording.pauses, repair: recording.repair, transcriber: recording.transcriber,
         });
         const again = new Map(ownVoice.kept.map((old, k) => [old, k]));
         // Reported as the draft's own line numbers, blanked lines counted.
@@ -356,7 +367,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
     // 3 · voice — the AI's, line by line, or the editor's own, cut into lines
     let voice, voiceFiles, durations;
     if (ownVoice) {
-      voice = { label: 'Your own recording' };
+      voice = { label: camera ? 'Your own video' : 'Your own recording' };
       ({ files: voiceFiles, durations } = ownVoice);
     } else {
       voice = await narrateLines(lines);
@@ -439,9 +450,10 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
       }
     }
 
+    const pip = camera ? ownVideo.pipOptions(recording.pip) : null;
     const overlays = await renderOverlays(
       timeline.captions.map(c => ({ text: c.text, hook: c.hook })), photoCredit,
-      { credits: storyCredits.map(c => c.text), counters: storyCounters.map(c => c.text) }
+      { credits: storyCredits.map(c => c.text), counters: storyCounters.map(c => c.text), pip }
     );
 
     const timedLayers = timeline.captions.map((cap, i) => {
@@ -482,9 +494,19 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
     const montage = await asm.chainShots(workDir, clipFiles, timeline.shots);
 
     console.log('  [reel] burning in captions...');
-    const main = await asm.overlayTimedLayers(
+    let main = await asm.overlayTimedLayers(
       workDir, montage, timedLayers, brandFile, timeline.videoDuration
     );
+
+    // The editor's own video in its corner, until the Follow Us ending.
+    let pipUsed = null;
+    if (camera) {
+      const added = await ownVideo.addPictureInPicture(
+        workDir, main, camera, ownVoice, timeline.segments, durations, timeline.videoDuration, pip
+      );
+      main = added.path;
+      pipUsed = { style: added.style, corner: added.corner };
+    }
 
     // 6 · the Follow Us ending
     const outroKey = catalogue.pickOutro(lib.outros);
@@ -513,7 +535,8 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
     // 7 · sound
     console.log('  [reel] mixing audio...');
     const audio = await asm.buildAudio(
-      workDir, narrationPath, musicPath, video.duration, timeline.narrationDuration
+      workDir, narrationPath, musicPath, video.duration, timeline.narrationDuration,
+      ownVoice ? { underVoice: OWN_VOICE_MUSIC } : {}
     );
 
     const reelPath = await asm.mux(workDir, video.path, audio);
@@ -549,6 +572,7 @@ async function generateReel(story, slideCopy, raw, coverUri, approved, extra = {
         dropped: ownVoice.dropped,
         pauses: ownVoice.gaps ? 'keep' : 'tighten',
         seconds: Number(ownVoice.duration.toFixed(1)),
+        video: pipUsed,
       } : null,
       track,
       musicMuted: muted,

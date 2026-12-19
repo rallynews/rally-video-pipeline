@@ -302,12 +302,32 @@ async function transcribe(wav16, scriptText, workDir) {
 
 // ── the recording, cut into line clips ──────────────────────────────────────
 
-// The recording as the reel will play it (48 kHz stereo, low rumble cut,
-// light broadband denoise — phone and laptop mics), and as Whisper wants it.
-async function prepareRecording(workDir, source) {
+// Voice repair for a phone or laptop take, with ffmpeg's own filters (free,
+// and fast enough to be unnoticeable):
+//   rumble cut → adaptive denoise (it learns the fan/room hiss as it goes) →
+//   less "boxy" low-mid → presence and air back (what makes a cheap mic
+//   sound muffled is the 3–8 kHz it loses) → levelled to a steady loudness →
+//   gentle compression, so quiet words carry. The mix brings it to the reel's
+//   voice loudness afterwards, as it does the AI voice.
+const REPAIR = [
+  'highpass=f=80',
+  'afftdn=nr=14:nf=-42:tn=1',
+  'equalizer=f=220:t=q:w=1.1:g=-4',
+  'equalizer=f=3200:t=q:w=0.9:g=6',
+  'treble=g=4:f=7000',
+  'loudnorm=I=-19:TP=-2:LRA=8',
+  'acompressor=threshold=-24dB:ratio=2.5:attack=6:release=120:makeup=2',
+].join(',');
+// Only the rumble cut and a light denoise — the editor turned repair off.
+const LIGHT = 'highpass=f=80,afftdn=nf=-30';
+
+// The recording as the reel will play it (48 kHz stereo, repaired unless
+// `repair` is false), and as Whisper wants it (the untouched take, which it
+// reads best).
+async function prepareRecording(workDir, source, repair = true) {
   const clean = path.join(workDir, 'recording.wav');
   const mono16 = path.join(workDir, 'recording-16k.wav');
-  await ffmpeg(['-y', '-i', source, '-vn', '-af', 'highpass=f=80,afftdn=nf=-28',
+  await ffmpeg(['-y', '-i', source, '-vn', '-af', repair ? REPAIR : LIGHT,
     '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', clean]);
   await ffmpeg(['-y', '-i', source, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', mono16]);
   const duration = await ffprobeDuration(clean);
@@ -348,7 +368,7 @@ async function cutClips(workDir, clean, pieces) {
 // follow the script.
 async function voiceFromRecording(workDir, source, lines, options = {}) {
   const tighten = options.pauses !== 'keep';
-  const rec = await prepareRecording(workDir, source);
+  const rec = await prepareRecording(workDir, source, options.repair !== false);
   console.log(`  [voice] your recording: ${rec.duration.toFixed(1)}s — finding every word...`);
   const scriptText = lines.map(l => l.text).join(' ');
   const stt = await (options.transcriber || transcribe)(rec.mono16, scriptText, workDir);
@@ -371,7 +391,8 @@ async function voiceFromRecording(workDir, source, lines, options = {}) {
   const pieces = linePieces(al.lines, tighten, rec.duration);
   const { files, durations } = await cutClips(workDir, rec.clean, pieces);
   const spoken = durations.reduce((a, b) => a + b, 0);
-  console.log(`  [voice] ${spoken.toFixed(1)}s of your voice in ${files.length} lines (pauses: ${tighten ? 'tightened' : 'kept'})`);
+  console.log(`  [voice] ${spoken.toFixed(1)}s of your voice in ${files.length} lines ` +
+    `(pauses: ${tighten ? 'tightened' : 'kept'}; voice ${options.repair !== false ? 'repaired' : 'as recorded'})`);
 
   return {
     kept: al.lines.map(l => l.index),
@@ -398,4 +419,6 @@ module.exports = {
   ensureStt,
   transcribe,
   MIN_MATCH,
+  REPAIR,
+  prepareRecording,
 };

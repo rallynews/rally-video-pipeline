@@ -81,11 +81,12 @@ npm run roundup-check                   # offline checks of the script, draft, c
 npm run roundup-check -- --render       # …and build a six-story MP4 with tones and coloured stills
 ```
 
-### Your own script and your own voice
+### Your own script, voice and video
 
-Two options at script review, for Rally Reels and Good News Roundups (Joyscroll
-Game videos keep their typed narration). Leave them alone and the AI writes and
-voices the video exactly as before.
+Options at script review. Leave them alone and the AI writes and voices the
+video exactly as before. *My own script* is for Rally Reels and Good News
+Roundups; *My recording* and *My video* are for those and Joyscroll Game videos
+too (a game's recording follows its typed narration).
 
 - **My own script** (Studio's *Use my own script*): the editor's text replaces
   the AI's. Studio re-runs the script stage for that video alone, with
@@ -100,7 +101,14 @@ voices the video exactly as before.
 - **My recording** (Studio's *Voice: My recording*): the editor records the
   script in the browser or uploads a recording of it. At produce time
   `src/reels/own-voice.js` replaces the AI voice with it:
-  1. the recording is cleaned up (rumble cut, light denoise);
+  1. the recording is repaired, unless the editor turned *Clean up my voice*
+     off: rumble cut, adaptive denoise, less boxy low-mids, presence and air
+     put back (what makes a laptop or phone take sound muffled), levelled and
+     gently compressed so quiet words carry — ffmpeg filters only, free and
+     quick (`REPAIR` in `own-voice.js`). The music sits a little lower under
+     an own voice (0.32 against 0.42). Studio records with the browser's own
+     echo cancellation and noise suppression off, as those muffle the voice;
+     Whisper always hears the untouched take;
   2. faster-whisper (`scripts/stt/transcribe.py`, model `REELS_STT_MODEL`,
      default `small.en`) finds when every word starts and ends, with the script
      as its prompt. It is installed into a virtualenv on first use, and the
@@ -117,10 +125,34 @@ voices the video exactly as before.
   leaves the recording's own pacing. A recording that doesn't follow the script
   (under half its words found) fails the video with a message saying so.
 
+- **My video** (Studio's *Voice: My video*): the same, filmed — in Studio
+  (camera self-view beside the prompter) or uploaded (MP4, MOV, WebM, up to
+  400 MB). `src/reels/own-video.js`:
+  1. steadies the clip to 480×640, 30 fps, sound and picture on one clock;
+  2. voices the video from its sound exactly as *My recording* does;
+  3. gives every stretch of the reel's audio timeline the footage it came from
+     (`pipPlan`): a line plays its own pieces, a pause what followed the line
+     (slowed at most 2.5×, never into the next line), so the lips match every
+     cut; once the footage runs out (a game plays on after the last word) the
+     picture fades instead of freezing;
+  4. **cut-out** (default): Google's MediaPipe selfie segmenter
+     (`scripts/seg/matte.py`, `mediapipe==1.5.0` in its own virtualenv, model
+     pinned by checksum, CPU, about a second per second of video; the runner
+     needs `libegl1 libgles2`) lifts the editor off their background, edges
+     smoothed over time and feathered; **circle**: the footage in a round
+     frame. A cut-out that finds nobody in the frame, or fails, falls back to
+     the circle;
+  5. lays it in the **bottom right** or **bottom left** until the Follow Us
+     ending (on a game, a smaller face-cam over the keyboard, until the end
+     card), with the captions lifted and the credit and brand mark moved to the
+     other side.
+
 ```bash
 npm run own-voice-check                          # offline checks of alignment, pauses and script splitting
 npm run own-voice-check -- --render              # …and build a reel from a synthetic espeak-ng recording
 npm run own-voice-check -- --render --whisper    # …transcribed by faster-whisper itself
+npm run own-video-check                          # offline checks of the footage plan and layout
+npm run own-video-check -- --render --portrait <photo.jpg>   # …and build a reel and a game from a synthetic camera clip
 ```
 
 ### Joyscroll Game videos

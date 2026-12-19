@@ -77,7 +77,7 @@ async function recording(id) {
     try {
       const res = await fetch(url, {
         headers: { 'X-Carousel-Key': key(), 'User-Agent': 'rally-video-pipeline' },
-        signal: AbortSignal.timeout(180000),
+        signal: AbortSignal.timeout(600000),
       });
       if (res.ok) return Buffer.from(await res.arrayBuffer());
       const text = await res.text();
