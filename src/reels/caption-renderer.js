@@ -113,6 +113,20 @@ function brandFrame(logo) {
   </div>`;
 }
 
+// The editor's own video in a bottom corner (own-video.js): captions lifted
+// clear of it, and the credit and brand mark moved to the other side.
+function pipCss(pip) {
+  if (!pip) return '';
+  const left = pip.corner === 'bottom-left';
+  const lift = 720;  // clear of either style (a cut-out can fall back to the circle)
+  const free = left ? 'right' : 'left';
+  const taken = left ? 'left' : 'right';
+  return `
+  .caption { bottom:${lift}px; }
+  .credit { ${taken}:auto; ${free}:56px; bottom:214px; }
+  .brand { ${taken}:auto; ${free}:56px; }`;
+}
+
 function buildDocument(captions, logo, credit, extra = {}) {
   const frames = [
     ...captions.map(captionFrame),
@@ -181,6 +195,7 @@ function buildDocument(captions, logo, credit, extra = {}) {
     letter-spacing:0.02em; color:rgba(247,244,238,0.9);
     text-shadow:0 2px 6px rgba(0,0,0,0.6);
   }
+${pipCss(extra.pip)}
 </style>
 </head><body>
 ${frames}
@@ -192,13 +207,14 @@ ${frames}
 // photo) the credit for the outlet that published it.
 // `captions` are { text, hook } — hook entries get the headline treatment.
 // `extra` (a roundup reel): `credits`, one per story photo, and `counters`,
-// one "n/N" badge per story.
+// one "n/N" badge per story; `pip` ({ corner, style }), the editor's own
+// video in a corner, which moves the captions, credit and brand clear of it.
 // Returns { captions: Buffer[], brand: Buffer, credit: Buffer|null,
 //           credits: Buffer[], counters: Buffer[] }.
 async function renderOverlays(captions, credit, extra = {}) {
   const credits = extra.credits || [];
   const counters = extra.counters || [];
-  const html = buildDocument(captions, logoDataUri(), credit, { credits, counters });
+  const html = buildDocument(captions, logoDataUri(), credit, { credits, counters, pip: extra.pip || null });
 
   const browser = await puppeteer.launch({
     headless: 'new',

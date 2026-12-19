@@ -50,13 +50,20 @@ function today() {
 async function fetchRecording(id, work) {
   const rec = work.recording;
   if (!rec || !rec.use) return null;
-  console.log(`\n🎙️  Fetching your recording (${rec.name || 'audio'})...`);
+  console.log(`\n🎙️  Fetching your ${rec.kind === 'video' ? 'video' : 'recording'} (${rec.name || rec.kind || 'audio'})...`);
   const bytes = await studio.recording(id);
   if (!bytes.length) throw new Error('Your recording came back empty from Studio — upload it again');
   const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'rally-rec-'));
   const file = require('path').join(dir, 'source');
   fs.writeFileSync(file, bytes);
-  return { file, dir, pauses: rec.pauses === 'keep' ? 'keep' : 'tighten' };
+  return {
+    file, dir,
+    pauses: rec.pauses === 'keep' ? 'keep' : 'tighten',
+    repair: rec.repair !== false,
+    // "My video": the same take, also shown in a corner (own-video.js).
+    kind: rec.kind === 'video' ? 'video' : 'audio',
+    pip: { corner: rec.corner, style: rec.style },
+  };
 }
 
 function setOutput(name, value) {
@@ -411,7 +418,13 @@ async function runProduceGame(id, work) {
   const draft = work.draft;
   console.log(`🎮 Video ${work.slot} of batch ${work.batch_id}: ${draft.title} (${draft.narration ? 'narrated' : 'no narration'})`);
 
-  const video = await buildGameVideo(draft);
+  const recording = await fetchRecording(id, work);
+  let video;
+  try {
+    video = await buildGameVideo(draft, { recording });
+  } finally {
+    if (recording) fs.rmSync(recording.dir, { recursive: true, force: true });
+  }
   const base = `reels/${today()}/joyscroll-${draft.game.type}-b${work.batch_id}-${work.slot}`;
   const videoUrl = await uploadObject(video.buffer, `${base}.mp4`, 'video/mp4');
   if (!videoUrl) throw new Error('The video was built but R2_VIDEO_PUBLIC_URL / R2_PUBLIC_URL is not set, so it has no address');
@@ -432,6 +445,7 @@ async function runProduceGame(id, work) {
     captions: { facebook: caps.facebook || '', instagram: caps.instagram || '', link: caps.link || '', links: caps.links || null },
     proofreading: { ran: false, changes: [], rejected: [] },
     voice: video.voice,
+    recording: video.recording,
     track: video.track || (video.musicMuted ? 'no music' : ''),
   });
   console.log(`\n✅ ${videoUrl} sent to Studio.`);

@@ -347,7 +347,11 @@ async function appendOutro(workDir, mainPath, mainDuration, outro) {
 // aresample straight after it.
 const NORM = `loudnorm=I=${VOICE_LUFS}:TP=-1.5:LRA=11,aresample=48000`;
 
-async function buildAudio(workDir, narrationPath, musicPath, totalDuration, voiceEndsAt) {
+// `options.underVoice` sets how loud the music sits under the voice (default
+// MUSIC_UNDER_VOICE): an editor's own recording gets it a little lower, since
+// a home mic has less of the cut-through a studio voice has.
+async function buildAudio(workDir, narrationPath, musicPath, totalDuration, voiceEndsAt, options = {}) {
+  const underVoice = Number.isFinite(options.underVoice) ? options.underVoice : MUSIC_UNDER_VOICE;
   const out = path.join(workDir, 'audio.wav');
   const total = round(totalDuration);
 
@@ -366,9 +370,9 @@ async function buildAudio(workDir, narrationPath, musicPath, totalDuration, voic
   // Hold the bed under the voice, then ride it up across MUSIC_RAMP seconds
   // once the narration is done and the Follow Us card is on screen.
   const volume =
-    `if(lt(t,${ve}),${MUSIC_UNDER_VOICE},` +
+    `if(lt(t,${ve}),${underVoice},` +
     `if(gt(t,${rampEnd}),${MUSIC_UNDER_OUTRO},` +
-    `${MUSIC_UNDER_VOICE}+${round(MUSIC_UNDER_OUTRO - MUSIC_UNDER_VOICE)}*(t-${ve})/${MUSIC_RAMP}))`;
+    `${underVoice}+${round(MUSIC_UNDER_OUTRO - underVoice)}*(t-${ve})/${MUSIC_RAMP}))`;
 
   const fadeOutStart = round(Math.max(0, totalDuration - 1.4));
 
@@ -409,6 +413,7 @@ async function mux(workDir, videoPath, audioPath) {
 }
 
 module.exports = {
+  MUSIC_UNDER_VOICE,
   normalizeVoiceClips,
   buildNarration,
   renderShotClip,
