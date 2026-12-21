@@ -360,6 +360,22 @@ async function cutClips(workDir, clean, pieces) {
   return { files, durations };
 }
 
+// What was said, as text, for a take with no script to follow (a game video
+// with no narration typed): the transcript's words, fillers dropped. Returns
+// { text, stt } — `stt` can be handed back to voiceFromRecording as its
+// transcriber, so the take is transcribed only once.
+async function heardText(workDir, source, transcriber) {
+  const rec = await prepareRecording(workDir, source, false);
+  console.log(`  [voice] your recording: ${rec.duration.toFixed(1)}s, no script — writing down what you said...`);
+  const stt = await (transcriber || transcribe)(rec.mono16, '', workDir);
+  const words = (Array.isArray(stt && stt.words) ? stt.words : [])
+    .map(w => String(w.w || '').trim())
+    .filter(w => w && !FILLERS.has(norm(w)));
+  // A sentence that opened with a dropped "um" still opens with a capital.
+  const text = tidyCaption(words).replace(/(^|[.!?…]["'”’)]*\s+)([a-z])/g, (m, before, c) => before + c.toUpperCase());
+  return { text, stt };
+}
+
 // The whole step: recording file + the confirmed lines → which lines survive,
 // their captions, their clips and durations, and (for "keep") their gaps.
 //
@@ -410,6 +426,7 @@ async function voiceFromRecording(workDir, source, lines, options = {}) {
 
 module.exports = {
   voiceFromRecording,
+  heardText,
   alignRecording,
   alignWords,
   linePieces,

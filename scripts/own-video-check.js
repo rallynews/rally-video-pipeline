@@ -16,7 +16,11 @@
 //       lead-in what came before, and the whole is exactly as long as asked
 //   (g) the layout: corners, styles, unknown options fall back to defaults
 //   (h) rendered: a reel and a game with the editor in the corner, voiced by
-//       the video's own sound, still 1080×1920
+//       the video's own sound, still 1080×1920; the game with no narration
+//       typed (what was said becomes it) and a take too long for 30 seconds
+//       (the game played twice)
+//   (i) a narration too long for 30 seconds: a longer video, the game slowed
+//       or played again, never past a minute
 
 const fs = require('fs');
 const os = require('os');
@@ -113,6 +117,40 @@ async function main() {
       const box = ov.pipBox({ style }, GAME_PIP);
       assert.ok(box.y > 1400, `${style}: ${box.y}`);        // captions end about y = 1390
     }
+  });
+
+  // ── (i) long narrations ──
+  const gamePlan = require('../src/joyscroll/plan');
+  const joyword = { type: 'joyword', word: 'grace', definition: 'x' };
+  await check('(i) up to 30 seconds nothing changes', () => {
+    const s = gamePlan.buildScript(joyword, { voiceSeconds: 20 });
+    assert.strictEqual(s.mode, 'fit');
+    assert.ok(s.total <= 30 && !s.loop);
+  });
+  await check('(i) a little over: the game slows down to fill a longer video', () => {
+    const s = gamePlan.buildScript(joyword, { voiceSeconds: 32 });
+    assert.strictEqual(s.mode, 'slow');
+    assert.ok(near(s.total, 0.5 + 32 + 0.6, 0.01), String(s.total));
+    assert.ok(s.pace > 1 && s.pace <= 2, String(s.pace));
+  });
+  await check('(i) far over: played again rather than dragging', () => {
+    const s = gamePlan.buildScript(joyword, { voiceSeconds: 45 });
+    assert.strictEqual(s.mode, 'loop');
+    assert.strictEqual(s.loop.plays, 2);
+    assert.ok(near(s.loop.cycle * 2, s.endAt, 0.01));
+    const cues = gamePlan.sfxCues(s);
+    const keys = cues.filter(c => c.sfx === 'key');
+    assert.ok(keys.some(c => c.t > s.loop.cycle), 'the second play has its sounds');
+    assert.strictEqual(cues.filter(c => c.t > s.endAt).length, 1, 'one pop for the end card');
+  });
+  await check('(i) "play it again" chosen: played again even when slowing would do', () => {
+    assert.strictEqual(gamePlan.buildScript(joyword, { voiceSeconds: 32 }).mode, 'slow');
+    const s = gamePlan.buildScript(joyword, { voiceSeconds: 32, overflow: 'loop' });
+    assert.strictEqual(s.mode, 'loop');
+    assert.ok(s.pace >= 0.75, String(s.pace));
+  });
+  await check('(i) over a minute is refused, with the reason', () => {
+    assert.throws(() => gamePlan.buildScript(joyword, { voiceSeconds: 62 }), /too long even for a 60-second video/);
   });
 
   if (render) await renderBoth();
@@ -256,15 +294,23 @@ async function renderBoth() {
     assert.strictEqual(dims(reelOut), '1080,1920');
   });
 
-  // A game: circle, bottom left.
+  // A game: circle, bottom left, nothing typed, and a take too long for
+  // 30 seconds with "play the game again" chosen.
   const { buildGameVideo } = require('../src/joyscroll');
-  const narration = 'Think you can find today’s happy word? We got so close. Your turn, play free on Joyscroll.';
-  const gameTake = await synthTake(tmp, [
-    ['Think you can find today’s happy word?', 0.6], ['We got so close.', 0.5], ['Your turn, play free on Joyscroll.', 0.4],
-  ], 'game');
+  const said = [
+    ['Think you can find today’s happy word?', 0.6], ['Um, we got so close.', 0.5],
+    ['Five letters, six tries, and every guess got warmer.', 0.5],
+    ['The first one was anger, which felt about right for a Monday.', 0.6],
+    ['Then heart, then scarf, then a whole lot of staring at the screen.', 0.6],
+    ['By the last guess we had four letters exactly where they belong.', 0.5],
+    ['One letter. That is all that stood between us and a perfect morning.', 0.6],
+    ['So now it is your turn. Can you do better than we did?', 0.5],
+    ['Play free on Joyscroll, and tell us how many tries it took you.', 0.4],
+  ];
+  const gameTake = await synthTake(tmp, said, 'game');
   started = Date.now();
   const game = await buildGameVideo({
-    kind: 'game', title: 'Joyword', narration,
+    kind: 'game', title: 'Joyword', narration: '', overflow: 'loop',
     game: { type: 'joyword', word: 'grace', definition: 'Simple elegance, or kindness freely given' },
   }, { recording: {
     file: gameTake.video, kind: 'video', pauses: 'tighten', pip: { corner: 'bottom-left', style: 'circle' },
@@ -273,13 +319,20 @@ async function renderBoth() {
   const gameOut = path.join(outDir, 'own-video-check-game.mp4');
   fs.writeFileSync(gameOut, game.buffer);
   console.log(`  built ${gameOut} — ${game.duration.toFixed(1)}s in ${Math.round((Date.now() - started) / 1000)}s`);
-  frames(gameOut, [2, 6, game.duration - 1], 'own-video-check-game');
+  frames(gameOut, [2, 6, 17, 22, game.duration - 1], 'own-video-check-game');
 
-  await check('(h) game: voiced by the video, the face-cam in a circle, 20–30 seconds', () => {
+  await check('(h) game: voiced by the video, the face-cam in a circle', () => {
     assert.strictEqual(game.voice, 'Your own video');
     assert.deepStrictEqual(game.recording.video, { style: 'circle', corner: 'bottom-left' });
     assert.strictEqual(dims(gameOut), '1080,1920');
-    assert.ok(game.duration >= 19.9 && game.duration <= 30.2, String(game.duration));
+  });
+  await check('(h) game: nothing typed, so what was said is the narration (no "um")', () => {
+    assert.ok(/^Think you can find today’s happy word\? We got so close\./.test(game.recording.narration), game.recording.narration);
+    assert.ok(game.recording.matchRate > 0.95, String(game.recording.matchRate));
+  });
+  await check('(h) game: too long for 30 seconds, so a longer video with the game played twice', () => {
+    assert.deepStrictEqual(game.length, { mode: 'loop', plays: 2 });
+    assert.ok(game.duration > 30.5 && game.duration <= 60.2, String(game.duration));
   });
   fs.rmSync(tmp, { recursive: true, force: true });
 }

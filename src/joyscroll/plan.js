@@ -14,7 +14,9 @@
 //
 // Times are built at a natural pace, then the whole game is stretched or
 // squeezed (fit()) so the video, end card included, lands between 20 and 30
-// seconds and the narration fits inside it.
+// seconds and the narration fits inside it. A narration too long for 30
+// seconds makes a longer video, up to a minute: the game slowed down to fill
+// it, or (the editor's choice, or when slowing would drag) played again.
 
 const WORDS = require('./words');
 const COMMON_WORDS = new Set(WORDS.COMMON);
@@ -24,6 +26,11 @@ const MIN_TOTAL = 20.3;    // a hair over 20, so frame rounding never lands at 1
 const MAX_TOTAL = 30;
 const VOICE_START = 0.5;       // narration begins this far in
 const VOICE_TAIL = 0.6;        // and must finish this long before the end
+const MAX_LONG = 60;           // a long narration stretches the video this far at most
+const SLOW_MAX = 2;            // slowed, the game runs at most twice as slow as natural…
+const LOOP_PACE = 1.2;         // …played again, each play runs at about this pace
+const LOOP_MIN_PACE = 0.75;    // and never so quick it blurs
+const OVERFLOWS = ['slow', 'loop'];
 
 // A small seeded random, so the same puzzle always plays the same way.
 function rng(seedText) {
@@ -261,21 +268,43 @@ function gameEvents(game) {
 // The video's length and the factor the game's clock is scaled by, so that
 // game + end card fills it and the narration (voiceSeconds, from VOICE_START)
 // ends at least VOICE_TAIL before the end.
-function fit(gameSeconds, voiceSeconds = 0) {
-  const needed = Math.max(gameSeconds + END_CARD, voiceSeconds ? VOICE_START + voiceSeconds + VOICE_TAIL : 0);
-  if (needed > MAX_TOTAL + 0.01 && voiceSeconds && VOICE_START + voiceSeconds + VOICE_TAIL > MAX_TOTAL) {
-    throw new Error(`The narration runs ${voiceSeconds.toFixed(1)}s — too long for a ${MAX_TOTAL}-second video. Shorten it in Studio and retry.`);
+//
+// A narration that needs more than MAX_TOTAL makes a longer video (to
+// MAX_LONG). `overflow` says how the game fills it: 'slow' (default) stretches
+// it, up to SLOW_MAX; 'loop' plays it `plays` times at about its natural
+// pace. A slow-down that would pass SLOW_MAX loops instead, and a loop that
+// would rush (a narration just over the limit) slows instead. `mode` is what
+// was done: 'fit', 'slow' or 'loop'.
+function fit(gameSeconds, voiceSeconds = 0, overflow = 'slow') {
+  const voiceNeed = voiceSeconds ? VOICE_START + voiceSeconds + VOICE_TAIL : 0;
+  if (voiceNeed > MAX_LONG + 0.01) {
+    throw new Error(`The narration runs ${voiceSeconds.toFixed(1)}s — too long even for a ${MAX_LONG}-second video. Shorten it in Studio and retry.`);
   }
-  const total = Math.min(MAX_TOTAL, Math.max(MIN_TOTAL, needed));
-  const scale = (total - END_CARD) / gameSeconds;
-  return { total, scale, gameEnd: total - END_CARD };
+  const long = voiceNeed > MAX_TOTAL + 0.01;
+  const total = long ? voiceNeed : Math.min(MAX_TOTAL, Math.max(MIN_TOTAL, gameSeconds + END_CARD, voiceNeed));
+  const gameEnd = total - END_CARD;
+  let scale = gameEnd / gameSeconds;
+  let plays = 1;
+  let mode = 'fit';
+  if (long) {
+    mode = OVERFLOWS.includes(overflow) ? overflow : 'slow';
+    if (mode === 'slow' && scale > SLOW_MAX) mode = 'loop';
+    if (mode === 'loop') {
+      plays = Math.max(2, Math.round(scale / LOOP_PACE));
+      if (scale / plays < LOOP_MIN_PACE) { plays = 1; mode = 'slow'; }
+      scale = gameEnd / (plays * gameSeconds);
+    }
+  }
+  return { total, scale, gameEnd, plays, mode };
 }
 
 // The full script for the page: the game's events on the fitted clock, the
 // end card, and the captions.
-function buildScript(game, { voiceSeconds = 0, captions = [] } = {}) {
+// A looped game's events are on one play's clock (`loop.cycle` long); the
+// page replays them `loop.plays` times.
+function buildScript(game, { voiceSeconds = 0, captions = [], overflow = 'slow' } = {}) {
   const g = gameEvents(game);
-  const { total, scale, gameEnd } = fit(g.duration, voiceSeconds);
+  const { total, scale, gameEnd, plays, mode } = fit(g.duration, voiceSeconds, overflow);
   const events = g.events.map(e => ({ ...e, t: +(e.t * scale).toFixed(3) }));
   events.push({ t: gameEnd, k: 'end' });
   return {
@@ -287,6 +316,8 @@ function buildScript(game, { voiceSeconds = 0, captions = [] } = {}) {
     pace: scale,
     total,
     endAt: gameEnd,
+    mode,
+    loop: plays > 1 ? { plays, cycle: +(gameEnd / plays).toFixed(4) } : null,
     captions,
     extra: g.entries ? { entries: g.entries, failIndex: g.failIndex } : g.guesses ? { guesses: g.guesses } : {},
   };
@@ -295,7 +326,11 @@ function buildScript(game, { voiceSeconds = 0, captions = [] } = {}) {
 // The sound effects, from the events: [{ t, sfx, volume }].
 function sfxCues(script) {
   const out = [];
-  for (const e of script.events) {
+  const loop = script.loop;
+  // A looped game sounds every play; the end card's pop sounds once.
+  const events = !loop ? script.events : script.events.flatMap(e => (e.k === 'end' ? [e]
+    : Array.from({ length: loop.plays }, (_, k) => ({ ...e, t: +(e.t + k * loop.cycle).toFixed(3) }))));
+  for (const e of events) {
     if (e.k === 'key') out.push({ t: e.t, sfx: 'key', volume: 0.5 });
     else if (e.k === 'submit') out.push({ t: e.t + 0.05, sfx: 'pop', volume: 0.45 });
     else if (e.k === 'lock') out.push({ t: e.t, sfx: 'ching', volume: 0.55 });
@@ -309,5 +344,5 @@ function sfxCues(script) {
 
 module.exports = {
   buildScript, sfxCues, fit, planJoyword, crossEntries, scoreGuess, gameEvents,
-  END_CARD, MIN_TOTAL, MAX_TOTAL, VOICE_START, VOICE_TAIL,
+  END_CARD, MIN_TOTAL, MAX_TOTAL, MAX_LONG, VOICE_START, VOICE_TAIL, OVERFLOWS,
 };

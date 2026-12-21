@@ -446,6 +446,7 @@ async function runProduceGame(id, work) {
     proofreading: { ran: false, changes: [], rejected: [] },
     voice: video.voice,
     recording: video.recording,
+    length: video.length,
     track: video.track || (video.musicMuted ? 'no music' : ''),
   });
   console.log(`\n✅ ${videoUrl} sent to Studio.`);

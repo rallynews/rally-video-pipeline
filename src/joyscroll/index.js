@@ -8,7 +8,7 @@ const voice = require('../reels/voice');
 const catalogue = require('../reels/r2-catalogue');
 const ff = require('../reels/ffmpeg');
 const asm = require('../reels/assembler');
-const { voiceFromRecording } = require('../reels/own-voice');
+const { voiceFromRecording, heardText } = require('../reels/own-voice');
 const ownVideo = require('../reels/own-video');
 
 // A Joyscroll Game video: 1080×1920, 20–30 seconds. One game playing itself to
@@ -22,7 +22,10 @@ const ownVideo = require('../reels/own-video');
 // — and returns { buffer, duration, voice, track }. `recording` (optional,
 // as for reels: { file, pauses, repair, kind, pip }) voices the narration
 // with the editor's own take instead of the AI's, and with kind 'video' shows
-// them in a corner over the game, like a streamer's face-cam.
+// them in a corner over the game, like a streamer's face-cam. With no
+// narration typed, what the editor said in the take becomes the narration
+// (and its captions). A narration too long for 30 seconds makes a longer
+// video: `draft.overflow` 'slow' (default) or 'loop' (plan.fit).
 
 const FPS = 30;
 const PAGE = path.join(__dirname, 'page.html');
@@ -155,13 +158,22 @@ async function buildGameVideo(draft, options = {}) {
     // 1 · narration, if there is any — the AI's, or the editor's own take
     let lines = narrationLines(draft.narration);
     let voiceFiles = [], durations = [], voiceLabel = 'no narration';
-    let ownVoice = null, camera = null, gaps = null;
+    let ownVoice = null, camera = null, gaps = null, heard = null;
     if (recording) {
-      if (!lines.length) throw new Error('This game has no narration for your recording to follow — add it in Studio');
       if (recording.kind === 'video') camera = await ownVideo.normalizeCamera(workDir, recording.file);
-      ownVoice = await voiceFromRecording(workDir, camera ? camera.path : recording.file,
+      const source = camera ? camera.path : recording.file;
+      let transcriber = recording.transcriber;
+      if (!lines.length) {
+        // Nothing typed: the take is the narration.
+        heard = await heardText(workDir, source, transcriber);
+        lines = narrationLines(heard.text);
+        if (!lines.length) throw new Error('No speech was found in your recording — check it plays, then upload it again');
+        console.log(`  [game] narration from your recording: “${heard.text}”`);
+        transcriber = async () => heard.stt;
+      }
+      ownVoice = await voiceFromRecording(workDir, source,
         lines.map(l => ({ text: l.text })), {
-          pauses: recording.pauses, repair: recording.repair, transcriber: recording.transcriber,
+          pauses: recording.pauses, repair: recording.repair, transcriber,
         });
       lines = ownVoice.kept.map((old, k) => chunked(ownVoice.captions[k] || lines[old].text));
       ({ files: voiceFiles, durations } = ownVoice);
@@ -181,12 +193,16 @@ async function buildGameVideo(draft, options = {}) {
     // 2 · the script, fitted to 20–30 seconds around the narration
     let script;
     try {
-      script = plan.buildScript(draft.game, { voiceSeconds, captions });
+      script = plan.buildScript(draft.game, { voiceSeconds, captions, overflow: draft.overflow });
     } catch (e) {
       if (recording && /too long/.test(e.message)) {
-        throw new Error(`Your recording runs ${voiceSeconds.toFixed(1)}s of speech — too long for a ${plan.MAX_TOTAL}-second game video. Record it a little shorter or quicker.`);
+        throw new Error(`Your recording runs ${voiceSeconds.toFixed(1)}s of speech — too long even for a ${plan.MAX_LONG}-second game video. Record it a little shorter or quicker.`);
       }
       throw e;
+    }
+    if (script.mode !== 'fit') {
+      console.log(`  [game] the narration runs past ${plan.MAX_TOTAL}s — a ${script.total.toFixed(1)}s video, the game ` +
+        (script.loop ? `played ${script.loop.plays} times` : `slowed to ${Math.round(100 / script.pace)}% speed`));
     }
     console.log(`  [game] ${draft.game.type}: ${script.total.toFixed(1)}s (game ${script.endAt.toFixed(1)}s + end card), ` +
                 `${lines.length} narration line(s), ${captions.length} caption(s)`);
@@ -237,12 +253,16 @@ async function buildGameVideo(draft, options = {}) {
     console.log(`  [game] built ${(buffer.length / 1024 / 1024).toFixed(1)} MB, ${duration.toFixed(1)}s`);
     return {
       buffer, duration, voice: voiceLabel, track, musicMuted: !musicPath,
+      // How a long narration was fitted: 'fit' (it wasn't long), 'slow' or 'loop'.
+      length: { mode: script.mode, plays: script.loop ? script.loop.plays : 1 },
       recording: ownVoice ? {
         matchRate: Number(ownVoice.matchRate.toFixed(3)),
         dropped: ownVoice.dropped,
         pauses: ownVoice.gaps ? 'keep' : 'tighten',
         seconds: Number(ownVoice.duration.toFixed(1)),
         video: pipUsed,
+        // The narration, when it was taken from the take itself.
+        narration: heard ? heard.text : undefined,
       } : null,
     };
   } finally {

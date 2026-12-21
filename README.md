@@ -86,7 +86,9 @@ npm run roundup-check -- --render       # …and build a six-story MP4 with tone
 Options at script review. Leave them alone and the AI writes and voices the
 video exactly as before. *My own script* is for Rally Reels and Good News
 Roundups; *My recording* and *My video* are for those and Joyscroll Game videos
-too (a game's recording follows its typed narration).
+too (a game's recording follows its typed narration; with none typed, what
+the editor says becomes the narration and its captions — transcribed once by
+`heardText`, fillers dropped, and reported back to Studio).
 
 - **My own script** (Studio's *Use my own script*): the editor's text replaces
   the AI's. Studio re-runs the script stage for that video alone, with
@@ -161,12 +163,13 @@ The second kind of Carousel batch (choose **Joyscroll Game** instead of **Rally
 Reel** in Studio). Each video is a game from the Joyscroll app playing itself —
 a **Joyword**, a **Crossjoy**, or **five Trivia questions** — that always comes
 up just short, then an orange end card: **Joyscroll** · *Good News Games* ·
-**Play Now**. 1080×1920, between 20 and 30 seconds.
+**Play Now**. 1080×1920, between 20 and 30 seconds (up to a minute for a long
+narration).
 
 | Step | Where | What happens |
 | --- | --- | --- |
 | **Games** | Studio | Each video gets a game type and a theme; Studio suggests puzzles from the scraper's `game_words`, `crosswords` and `trivia` tables (the same cheap ranking as Reels). Pick one Joyword or Crossjoy, or five Trivia questions in play order. |
-| **Narration** | Studio | Type the narration yourself — no AI writes it — or reuse a saved one, or leave it empty. Studio refuses one too long for 30 seconds (about 70 words). The post captions come from a template, editable here, with tracked joyscroll.life links. |
+| **Narration** | Studio | Type the narration yourself — no AI writes it — or reuse a saved one, or leave it empty. Past about 70 words (30 seconds) Studio warns and asks how to fill the longer video; it refuses past 150 (a minute). The post captions come from a template, editable here, with tracked joyscroll.life links. |
 | **Videos** | this repo, mode `produce` | `src/joyscroll/`: the game is played out (`plan.js`) and filmed frame by frame in a browser (`page.html`, a stripped-back copy of the app's game screens in its own colours, fonts, tiles and keyboard); the narration is voiced line by line in a happy female voice and captioned in time; a random music bed and the app's own game sounds go under it. |
 
 **Never a win**, by design:
@@ -178,7 +181,12 @@ up just short, then an orange end card: **Joyscroll** · *Good News Games* ·
 - **Trivia** — four right, the fifth wrong; its right answer is never shown.
 
 The game's pace stretches or squeezes so the whole video lands in 20–30
-seconds around the narration. Game videos stay out of `feed.rss` (they aren't
+seconds around the narration. A narration too long for that makes a longer
+video, up to 60 seconds (`plan.fit`): Studio's *To fit it* choice
+(`draft.overflow`) either **slows the game down** (default; at most twice as
+slow as natural — past that it is played again instead) or **plays the game
+again** (`script.loop`: the page replays it with a quick fade between plays,
+its sounds with it). Game videos stay out of `feed.rss` (they aren't
 stories), and are scheduled on Studio's Schedule calendar like reels. The
 fonts (Outfit, Lora — open licence), the game sounds (synthesized for the app)
 and the icon are copied from the app into `assets/joyscroll/`; the word list
