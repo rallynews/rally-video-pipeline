@@ -346,9 +346,21 @@ function drawEnd(t) {
 
 window.renderAt = function (t) {
   drawBg(t);
-  const capTop = S.type === 'joyword' ? drawJoyword(t) : S.type === 'crossjoy' ? drawCrossjoy(t) : drawTrivia(t);
+  // A looped game (a long narration): each play on its own clock, a quick
+  // fade between plays; after the last, its end state holds as before.
+  const L = S.loop;
+  let gt = t;
+  let dip = 1;
+  if (L) {
+    const k = Math.min(L.plays - 1, Math.floor(t / L.cycle));
+    gt = t - k * L.cycle;
+    const into = gt;
+    if (k > 0 && into < 0.3) dip = into / 0.3;
+    if (k < L.plays - 1 && L.cycle - into < 0.3) dip = (L.cycle - into) / 0.3;
+  }
+  const capTop = S.type === 'joyword' ? drawJoyword(gt) : S.type === 'crossjoy' ? drawCrossjoy(gt) : drawTrivia(gt);
   // The game fades out under the orange.
-  document.getElementById('game').style.opacity = t >= S.endAt ? 1 - clamp((t - S.endAt) / 0.5, 0, 1) : 1;
+  document.getElementById('game').style.opacity = t >= S.endAt ? 1 - clamp((t - S.endAt) / 0.5, 0, 1) : dip;
   drawCaptions(t, capTop);
   drawEnd(t);
 };
